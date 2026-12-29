@@ -1438,6 +1438,41 @@ static void macroblock_deblock_strength_mbaff( x264_t *h, uint8_t (*bs)[8][4] )
     }
 }
 
+/* The normal strength function compares reference indices list by list. That is
+ * only valid while no picture is in both lists. With inter-view prediction of B
+ * pictures the other view is in both, so compare the actual pictures (8.7.2.1). */
+static void deblock_strength_shared_ref( x264_t *h, uint8_t (*bs)[8][4] )
+{
+    int inter[2] = { h->i_ref[0]-1, h->i_ref[1]-1 };
+#define REF_PIC( l, loc ) ( h->mb.cache.ref[l][loc] < 0 ? -1 : h->mb.cache.ref[l][loc] == inter[l] ? 64 :\
+                            h->mb.cache.ref[l][loc] + 32*(l) )
+#define MV_DIFF( la, a, lb, b ) ( abs( h->mb.cache.mv[la][a][0] - h->mb.cache.mv[lb][b][0] ) >= 4 ||\
+                                  abs( h->mb.cache.mv[la][a][1] - h->mb.cache.mv[lb][b][1] ) >= 4 )
+    for( int dir = 0; dir < 2; dir++ )
+    {
+        int s1 = dir ? 1 : 8;
+        int s2 = dir ? 8 : 1;
+        for( int edge = 0; edge < 4; edge++ )
+            for( int i = 0, q = x264_scan8[0]+edge*s2; i < 4; i++, q += s1 )
+            {
+                int p = q - s2;
+                if( h->mb.cache.non_zero_count[q] || h->mb.cache.non_zero_count[p] )
+                {
+                    bs[dir][edge][i] = 2;
+                    continue;
+                }
+                int p0 = REF_PIC( 0, p ), p1 = REF_PIC( 1, p );
+                int q0 = REF_PIC( 0, q ), q1 = REF_PIC( 1, q );
+                /* Unused lists have ref -1 and a zero vector, so they compare equal. */
+                int straight = p0 == q0 && p1 == q1 && !MV_DIFF( 0, p, 0, q ) && !MV_DIFF( 1, p, 1, q );
+                int crossed  = p0 == q1 && p1 == q0 && !MV_DIFF( 0, p, 1, q ) && !MV_DIFF( 1, p, 0, q );
+                bs[dir][edge][i] = !straight && !crossed;
+            }
+    }
+#undef REF_PIC
+#undef MV_DIFF
+}
+
 void x264_macroblock_deblock_strength( x264_t *h )
 {
     uint8_t (*bs)[8][4] = h->mb.cache.deblock_strength;
@@ -1617,8 +1652,12 @@ void x264_macroblock_deblock_strength( x264_t *h )
         }
     }
 
-    h->loopf.deblock_strength( h->mb.cache.non_zero_count, h->mb.cache.ref, h->mb.cache.mv,
-                               bs, 4 >> MB_INTERLACED, h->sh.i_type == SLICE_TYPE_B );
+    if( h->sh.i_type == SLICE_TYPE_B && h->mvc_inter_ref && h->i_ref[0] && h->i_ref[1] &&
+        h->fref[0][h->i_ref[0]-1] == h->mvc_inter_ref && h->fref[1][h->i_ref[1]-1] == h->mvc_inter_ref )
+        deblock_strength_shared_ref( h, bs );
+    else
+        h->loopf.deblock_strength( h->mb.cache.non_zero_count, h->mb.cache.ref, h->mb.cache.mv,
+                                   bs, 4 >> MB_INTERLACED, h->sh.i_type == SLICE_TYPE_B );
 
     if( SLICE_MBAFF )
         macroblock_deblock_strength_mbaff( h, bs );
