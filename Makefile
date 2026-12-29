@@ -18,7 +18,7 @@ all: default
 default:
 
 SRCS = common/osdep.c common/base.c common/cpu.c common/tables.c \
-       encoder/api.c mvc/shared_vbv.c
+       encoder/api.c
 
 SRCS_X = common/mc.c common/predict.c common/pixel.c common/macroblock.c \
          common/frame.c common/dct.c common/cabac.c \

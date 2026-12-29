@@ -13,7 +13,7 @@ typedef struct
 } x264_mvc_joint_plan_t;
 /* First-pass stats only; no video pictures or bitstreams are retained. */
 int x264_mvc_joint_plan( x264_mvc_joint_plan_t *, const char *, const char *,
-                         int, int, double, int, int );
+                         int, int, double, int, int, int cap_dependent );
 void x264_mvc_joint_plan_clean( x264_mvc_joint_plan_t * );
 /* Deterministic horizon-limited advance budgeting; bits[] is modified in-place.
  * headroom[] records the forecast shared credit to preserve after each AU. */

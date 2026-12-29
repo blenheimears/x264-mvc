@@ -6,6 +6,8 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+/* Deblocking left to the Blu-ray 3D preset; --deblock and --no-deblock replace it. */
+#define MVC_DEBLOCK_AUTO 2
 /* MVC options never change the default AVC encoding path. */
 typedef struct {
     int enabled;
@@ -15,15 +17,17 @@ typedef struct {
     const char *dependent_filename;
     const char *output_filename;
     int user_fps;
+    int base_percent; /* fixed part of the combined limits for the base view; 0: follow the content */
+    int bluray3d; /* preset for everything not set explicitly; 1: 48 Mb/s disc, 2: the most the format allows */
     int requested_frames;
-    int serial_mode; /* Disables cross-view producer/consumer overlap, for diagnostics. */
-    int pipeline_depth; /* Bounded in-flight jobs, 1..8 (default 3). */
+    int serial_mode; /* Codes the views in turn instead of at the same time, for diagnostics. */
     /* 0 inherits the corresponding stock x264 rate-control parameter. */
     const char *rc_trace_filename; /* Completed decode-order pair CSV; optional. */
     int no_joint_ratecontrol; /* Preserve explicitly requested independent targets on pass 2. */
     int dependent_bitrate;
     int dependent_vbv_maxrate;
     int dependent_vbv_bufsize;
+    int combined_bitrate; /* ABR target for both views together, kbps */
     int combined_vbv_maxrate; /* aggregate elementary-stream peak, kbps */
     int combined_vbv_bufsize; /* aggregate elementary-stream CPB, kbit */
 } x264_mvc_cli_opts_t;

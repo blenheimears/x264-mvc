@@ -987,6 +987,11 @@ static void help( x264_param_t *defaults, int longhelp )
     H0( "\n" );
     H0( "MVC stereo (opt-in; 2D options above remain unchanged):\n" );
     H0( "      --mvc                      Enable two-view MVC Annex-B encoding\n" );
+    H0( "      --mvc-bluray3d             Preset for Blu-ray 3D discs read at 48 Mb/s: level 4.1, 6 slices per view,\n"
+        "                                 one keyframe per second, video peak of both views 40000 kb/s\n" );
+    H0( "      --mvc-bluray3d-max         The same with the most the format allows: video peak 60000 kb/s, for 64 Mb/s\n"
+        "                                 with sound; deblocking is off while the peak is above 48000, as required.\n"
+        "                                 Any option given explicitly overrides either preset.\n" );
     H0( "      --mvc-layout <sbs|tb|frames|separate>   Stereo input arrangement (default sbs)\n" );
     H0( "      --mvc-right <path>         Second eye for --mvc-layout separate\n" );
     H0( "      --mvc-dependent <path>     Write dependent MVC NALs separately\n" );
@@ -999,11 +1004,15 @@ static void help( x264_param_t *defaults, int longhelp )
     H0( "      --mvc-inter-i/p/b         Re-enable I, P, or B individually\n" );
     H0( "      --mvc-no-joint-ratecontrol  Retain separate target rates in MVC pass 2\n" );
     H0( "      --mvc-rc-trace <csv>       Log completed picture-pair sizes and combined CPB fill\n" );
+    H0( "      --mvc-combined-bitrate <kbps>      Average bitrate target for both views together\n" );
     H0( "      --mvc-combined-vbv-maxrate <kbps>  Combined elementary-stream peak rate\n" );
     H0( "      --mvc-combined-vbv-bufsize <kbit>  Combined elementary-stream CPB size\n" );
+    H0( "      --mvc-split <auto|even|1-99>       How the views share the combined limits (default auto)\n"
+        "                                          auto: each view gets what its content needs\n"
+        "                                          even or a number: fixed percentage for the base view\n" );
     H0( "      MVC --pass 1/2 uses --stats.base and --stats.dependent; pass 1 emits no video\n" );
-    H0( "      --mvc-serial               Disable cross-view pipeline (diagnostics)\n" );
-    H0( "      --mvc-pipeline-depth <1-8>  Bounded pipeline queue (default 3)\n" );
+    H0( "      --mvc-serial               Code the views in turn, not at the same time (diagnostics)\n" );
+    H0( "      --mvc-pipeline-depth <1-8>  Accepted for compatibility, has no effect\n" );
     H0( "      MVC supports raw Annex-B output and progressive 8-bit 4:2:0.\n\n" );
 }
 
@@ -1042,6 +1051,8 @@ typedef enum
     OPT_INPUT_RANGE,
     OPT_RANGE,
     OPT_MVC,
+    OPT_MVC_BLURAY3D,
+    OPT_MVC_BLURAY3D_MAX,
     OPT_MVC_LAYOUT,
     OPT_MVC_RIGHT,
     OPT_MVC_DEPENDENT,
@@ -1058,6 +1069,8 @@ typedef enum
     OPT_MVC_NO_INTER_B,
     OPT_MVC_NO_JOINT_RATECONTROL,
     OPT_MVC_RC_TRACE,
+    OPT_MVC_COMBINED_BITRATE,
+    OPT_MVC_SPLIT,
     OPT_MVC_COMBINED_VBV_MAXRATE,
     OPT_MVC_COMBINED_VBV_BUFSIZE,
     OPT_MVC_SERIAL,
@@ -1068,6 +1081,8 @@ static char short_options[] = "8A:B:b:f:hI:i:m:o:p:q:r:t:Vvw";
 static struct option long_options[] =
 {
     { "mvc",                  no_argument,       NULL, OPT_MVC },
+    { "mvc-bluray3d",         no_argument,       NULL, OPT_MVC_BLURAY3D },
+    { "mvc-bluray3d-max",     no_argument,       NULL, OPT_MVC_BLURAY3D_MAX },
     { "mvc-layout",           required_argument, NULL, OPT_MVC_LAYOUT },
     { "mvc-right",            required_argument, NULL, OPT_MVC_RIGHT },
     { "mvc-dependent",        required_argument, NULL, OPT_MVC_DEPENDENT },
@@ -1084,6 +1099,8 @@ static struct option long_options[] =
     { "mvc-no-inter-b",       no_argument,       NULL, OPT_MVC_NO_INTER_B },
     { "mvc-no-joint-ratecontrol", no_argument, NULL, OPT_MVC_NO_JOINT_RATECONTROL },
     { "mvc-rc-trace", required_argument, NULL, OPT_MVC_RC_TRACE },
+    { "mvc-split", required_argument, NULL, OPT_MVC_SPLIT },
+    { "mvc-combined-bitrate", required_argument, NULL, OPT_MVC_COMBINED_BITRATE },
     { "mvc-combined-vbv-maxrate", required_argument, NULL, OPT_MVC_COMBINED_VBV_MAXRATE },
     { "mvc-combined-vbv-bufsize", required_argument, NULL, OPT_MVC_COMBINED_VBV_BUFSIZE },
     { "mvc-serial",           no_argument,       NULL, OPT_MVC_SERIAL },
@@ -1491,6 +1508,10 @@ static int parse( int argc, char **argv, x264_param_t *param, cli_opt_t *opt )
             break;
         if( c == OPT_PRESET )
             preset = optarg;
+        if( c == OPT_MVC_BLURAY3D )
+            opt->mvc.bluray3d = 1;
+        if( c == OPT_MVC_BLURAY3D_MAX )
+            opt->mvc.bluray3d = 2;
         if( c == OPT_TUNE )
             tune = optarg;
         else if( c == '?' )
@@ -1503,12 +1524,31 @@ static int parse( int argc, char **argv, x264_param_t *param, cli_opt_t *opt )
     if( (preset || tune) && x264_param_default_preset( param, preset, tune ) < 0 )
         return -1;
 
+    if( opt->mvc.bluray3d )
+    {
+        /* A preset like the others: every option given explicitly overrides it. */
+        opt->mvc.enabled = 1;
+        param->b_bluray_compat = 1;
+        param->b_aud = 1;
+        param->b_pic_struct = 1;
+        param->i_level_idc = 41;
+        param->i_slice_count = 6;
+        param->i_bframe = 3;
+        param->i_frame_reference = 3;
+        param->vui.i_sar_width = param->vui.i_sar_height = 1;
+        param->analyse.i_weighted_pred = X264_MIN( param->analyse.i_weighted_pred, X264_WEIGHTP_SIMPLE );
+        if( param->b_deblocking_filter ) param->b_deblocking_filter = MVC_DEBLOCK_AUTO;
+        param->i_keyint_max = -1; /* one second, once the frame rate is known */
+        b_user_ref = 1;
+    }
+
     x264_param_default( &defaults );
     cli_log_level = defaults.i_log_level;
 
     memset( &input_opt, 0, sizeof(cli_input_opt_t) );
     memset( &output_opt, 0, sizeof(cli_output_opt_t) );
-    opt->mvc.prediction_mask = 7;
+    /* The Blu-ray 3D presets leave B pictures out; --mvc-inter-b adds them. */
+    opt->mvc.prediction_mask = opt->mvc.bluray3d ? 3 : 7;
     input_opt.bit_depth = 8;
     input_opt.input_range = input_opt.output_range = param->vui.b_fullrange = RANGE_AUTO;
     int output_csp = defaults.i_csp;
@@ -1549,6 +1589,8 @@ static int parse( int argc, char **argv, x264_param_t *param, cli_opt_t *opt )
                 opt->i_seek = X264_MAX( atoi( optarg ), 0 );
                 break;
             case OPT_MVC:
+            case OPT_MVC_BLURAY3D:
+            case OPT_MVC_BLURAY3D_MAX:
                 opt->mvc.enabled = 1;
                 break;
             case OPT_MVC_LAYOUT:
@@ -1569,7 +1611,7 @@ static int parse( int argc, char **argv, x264_param_t *param, cli_opt_t *opt )
                 long value;
                 errno = 0;
                 value = strtol( optarg, &end, 10 );
-                FAIL_IF_ERROR( errno || !optarg[0] || *end || value < 1 || value > 1000000,
+                FAIL_IF_ERROR( errno || !optarg[0] || *end || value < 1 || value > 2000000,
                                "invalid positive MVC rate-control setting `%s'\n", optarg );
                 b_mvc_option = 1;
                 if( c == OPT_MVC_DEPENDENT_BITRATE ) opt->mvc.dependent_bitrate = value;
@@ -1587,6 +1629,7 @@ static int parse( int argc, char **argv, x264_param_t *param, cli_opt_t *opt )
             case OPT_MVC_NO_INTER_B: b_mvc_option = 1; opt->mvc.prediction_mask &= ~4U; break;
             case OPT_MVC_NO_JOINT_RATECONTROL: b_mvc_option = 1; opt->mvc.no_joint_ratecontrol = 1; break;
             case OPT_MVC_RC_TRACE: b_mvc_option = 1; opt->mvc.rc_trace_filename = optarg; break;
+            case OPT_MVC_COMBINED_BITRATE:
             case OPT_MVC_COMBINED_VBV_MAXRATE:
             case OPT_MVC_COMBINED_VBV_BUFSIZE:
             {
@@ -1594,22 +1637,34 @@ static int parse( int argc, char **argv, x264_param_t *param, cli_opt_t *opt )
                 long value;
                 errno=0;
                 value=strtol(optarg,&end,10);
-                FAIL_IF_ERROR( errno || !optarg[0] || *end || value<1 || value>1000000,
+                FAIL_IF_ERROR( errno || !optarg[0] || *end || value<1 || value>2000000,
                                "invalid combined MVC VBV parameter `%s'\n", optarg );
                 b_mvc_option=1;
-                if(c==OPT_MVC_COMBINED_VBV_MAXRATE) opt->mvc.combined_vbv_maxrate=value;
+                if(c==OPT_MVC_COMBINED_BITRATE) opt->mvc.combined_bitrate=value;
+                else if(c==OPT_MVC_COMBINED_VBV_MAXRATE) opt->mvc.combined_vbv_maxrate=value;
                 else opt->mvc.combined_vbv_bufsize=value;
                 break;
             }
+            case OPT_MVC_SPLIT:
+                b_mvc_option = 1;
+                if( !strcasecmp( optarg, "auto" ) ) opt->mvc.base_percent = 0;
+                else if( !strcasecmp( optarg, "even" ) ) opt->mvc.base_percent = 50;
+                else
+                {
+                    opt->mvc.base_percent = atoi( optarg );
+                    FAIL_IF_ERROR( opt->mvc.base_percent < 1 || opt->mvc.base_percent > 99,
+                                   "--mvc-split takes auto, even, or the base view's percentage\n" );
+                }
+                break;
             case OPT_MVC_SERIAL: b_mvc_option = 1; opt->mvc.serial_mode = 1; break;
             case OPT_MVC_PIPELINE_DEPTH:
             {
+                /* The dependent view is always one picture behind; there is no queue to size. */
                 char *end;
                 long value = strtol( optarg, &end, 10 );
                 FAIL_IF_ERROR( !*optarg || *end || value < 1 || value > 8,
                                "MVC pipeline depth must be between 1 and 8\n" );
                 b_mvc_option = 1;
-                opt->mvc.pipeline_depth = value;
                 break;
             }
             case 'o':
