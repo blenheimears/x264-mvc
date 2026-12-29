@@ -123,8 +123,29 @@ Flags are applied in command-line order.
 | `--mvc-inter-i` / `--mvc-no-inter-i` | Enable / disable inter-view prediction for dependent I/IDR pictures |
 | `--mvc-inter-p` / `--mvc-no-inter-p` | Enable / disable inter-view prediction for dependent P pictures |
 | `--mvc-inter-b` / `--mvc-no-inter-b` | Enable / disable inter-view prediction for dependent B pictures |
+| `--mvc-combined-bitrate KBPS` | Average bitrate target for both views together |
+| `--mvc-combined-vbv-maxrate KBPS` / `--mvc-combined-vbv-bufsize KBIT` | Peak rate and buffer for both views together |
+| `--mvc-split auto\|even\|1-99` | How the views share them: by need of the content (default), evenly, or a fixed percentage for the base view |
+| `--mvc-bluray3d` / `--mvc-bluray3d-max` | Presets for Blu-ray 3D, see below |
 
 For additional encoder options, run `x264 --fullhelp`. The normal 2D x264 options are not replaced by a custom frontend.
+
+### Blu-ray 3D presets
+
+| | `--mvc-bluray3d` | `--mvc-bluray3d-max` |
+| --- | --- | --- |
+| For | discs and players that read 48 Mb/s for everything together | the most the Blu-ray 3D format allows: 48 Mb/s per view, 64 Mb/s together |
+| Peak of both views together | 40000 kb/s | 60000 kb/s |
+| Buffer of both views together | 20000 kbit | 20000 kbit |
+| Deblocking filter | on | off while the peak is above 48000 kb/s, as the format requires |
+| The same in both | level 4.1, 6 slices per view, 3 B pictures, 3 references per view, a keyframe every second, offset metadata, no view above 40000 kb/s, no inter-view prediction of B pictures | |
+
+```sh
+x264 --mvc-bluray3d --mvc-layout tb --preset slower --crf 18 --fps 24000/1001 \
+  -o movie.mvc top-bottom.y4m
+```
+
+Every option given explicitly overrides a preset, with a warning when the result leaves the format. Without a preset nothing is limited. The values follow the public [BDA white paper 2.B, July 2011](https://web.archive.org/web/2012/http://www.blu-raydisc.com/assets/Downloadablefile/BD-ROM-AV-WhitePaper_110712.pdf), chapter 6 and Annex A. It has three picture formats in 3D: 1920x1080 at 23.976, 1280x720 at 59.94 and 1280x720 at 50.
 
 ## Current limitations
 
@@ -133,8 +154,8 @@ For additional encoder options, run `x264 --fullhelp`. The normal 2D x264 option
 - MVC output is **raw Annex B** only; disc structures, transport-stream multiplexing, and Blu-ray 3D authoring are outside this program's scope.
 - To keep eye GOPs synchronized, MVC mode disables adaptive B-frame placement, scenecut insertion, and open GOP. The normal 2D path is not subject to these MVC restrictions.
 - Inter-view references currently require slice-based threading and can change encode throughput. Per-view decoded-picture-buffer limits also apply.
-- MVC two-pass rate control, `--qpfile`, pulldown, VFR, interlaced encoding, and timecode output are not currently supported in MVC mode.
-- Dependent-view I/IDR pictures using inter-view prediction are coded through MVC P-slice syntax with a reconstructed base-view reference. **Compatibility with consumer hardware remains unverified.**
+- `--qpfile`, pulldown, VFR, interlaced encoding, and timecode output are not currently supported in MVC mode.
+- Dependent-view I/IDR pictures using inter-view prediction are coded through MVC P-slice syntax with a reconstructed base-view reference. Discs with such pictures play on a PlayStation 3; other players may differ.
 - Software decoding tests and a small number of bit-identical 2D comparisons do not establish comprehensive H.264/MVC conformance or 100% CLI equivalence across every build and option combination.
 
 For implementation details and additional constraints, see [README-MVC.md](README-MVC.md).
@@ -144,7 +165,7 @@ For implementation details and additional constraints, see [README-MVC.md](READM
 - `x264.c`: small extensions to the original CLI option parsing and encode dispatch.
 - `mvc/`: MVC input coordination, output NAL handling, and related glue.
 - `encoder/`, `common/`, and `x264.h`: targeted extensions for reconstructed-view references, MVC bitstream signaling, and prediction.
-- `tests/test_stock_cli_mvc.py`: stock 2D CLI regression, stereo layouts, combined/split outputs, and I/P/B prediction-switch smoke tests. Optional `STOCK_X264` and `MVC_DECODER` environment variables enable additional external comparisons and software decoder checks.
+- `tests/test_stock_cli_mvc.py`: stock 2D CLI regression, stereo layouts, combined/split outputs, and I/P/B prediction-switch smoke tests. `tests/test_mvc_bluray3d.py` covers the presets and the shared limits. Optional `STOCK_X264` and `MVC_DECODER` environment variables enable additional external comparisons and software decoder checks.
 
 Contributions are welcome, particularly around independent conformance testing, reference-picture-list correctness, performance profiling, wider stock-x264 regression coverage, and real-player compatibility. Please include a reproducible test case and note whether a change affects 2D encoding, MVC encoding, or both. No upstream acceptance or certification is implied.
 
