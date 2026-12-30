@@ -3,6 +3,7 @@
 #define X264_MVC_CLI_H
 #include <stdint.h>
 #include "x264.h"
+#include "planes.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -20,6 +21,7 @@ typedef struct {
     int base_percent; /* fixed part of the combined limits for the base view; 0: follow the content */
     int bluray3d; /* preset for everything not set explicitly; 1: 48 Mb/s disc, 2: the most the format allows */
     int requested_frames;
+    x264_mvc_plane_opts_t planes; /* depths of the 3D planes */
     int serial_mode; /* Codes the views in turn instead of at the same time, for diagnostics. */
     /* 0 inherits the corresponding stock x264 rate-control parameter. */
     const char *rc_trace_filename; /* Completed decode-order pair CSV; optional. */

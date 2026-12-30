@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Blu-ray 3D presets and limits shared by both views. Python stdlib only."""
+import json
 import pathlib
 import random
 import re
@@ -30,6 +31,22 @@ def make_source(path, w, h, count):
             else:
                 f.write(b''.join(ramp[(y*2 + n*9) % 256:][:w] for y in range(h)))
             f.write(bytes([128]) * (w*h//2))
+
+def planes(path):
+    """Lengths of the offset metadata messages, and the depth bytes of all 32 planes."""
+    lengths, depths = [], [b'']*32
+    for n in nals(path):
+        k = n.find(b'OFMD')
+        if n[0] & 31 == 6 and k >= 0:
+            pictures = n[k+11] & 127
+            assert n[k+10] & 127 == 32 and len(n) == k + 14 + 32*pictures + 1
+            lengths.append(pictures)
+            for p in range(32):
+                depths[p] += n[k+14 + p*pictures:][:pictures]
+    return lengths, depths
+
+def depth_byte(depth):
+    return 128 - depth if depth < 0 else depth
 
 def fill(trace):
     return [float(line.split(',')[4]) for line in trace.read_text().splitlines()[1:]]
@@ -65,6 +82,40 @@ with tempfile.TemporaryDirectory(prefix='x264-mvc-bd3d-') as work:
         assert sum(n[2:nest]) == len(n) - nest - 1, 'size of the nesting message'
         lengths.append(pictures)
     assert lengths == [24, 24, 12], lengths
+
+    # Depths of the 3D planes, with a preset and without one.
+    empty = b'\x80'*frames
+    want = [empty]*32
+    want[0] = bytes([5])*frames
+    want[1] = want[2] = bytes([depth_byte(-10)])*frames
+    want[31] = bytes([127])*frames
+    fixed = ['--mvc-plane', '0:5', '--mvc-plane', '1-2:-10', '--mvc-plane', '31:127']
+    for mode, sizes in ((['--mvc-bluray3d'], [24, 24, 12]), (['--mvc'], [60]), (['--mvc', '--keyint', '25'], [25, 25, 10])):
+        invoke(*mode, *common, *fixed, '-o', out, src)
+        assert planes(out) == (sizes, want), f'fixed depths: {mode}'
+        invoke(*mode, *common, '--mvc-plane', '6:-3:3:1', '-o', out, src)
+        sizes_now, got = planes(out)
+        assert sizes_now == sizes and got[:6] + got[7:] == [empty]*31, f'sweep: {mode}'
+        assert {depth_byte(x) for x in (-3, -2, -1, 1, 2, 3)} == set(got[6]), f'sweep: {mode}'
+    invoke('--mvc', *common, '-o', out, src)
+    assert planes(out)[0] == [], 'offset metadata nobody asked for'
+
+    # A GOP longer than the 127 pictures of one message gets several.
+    long_src = d/'long.y4m'
+    make_source(long_src, 128, 128, 150)
+    invoke('--mvc', *common, '--keyint', '1000', '--scenecut', '0', '--mvc-plane', '3:7', '-o', out, long_src)
+    sizes_now, got = planes(out)
+    assert sizes_now == [127, 23] and got[3] == bytes([7])*150, sizes_now
+
+    # A batch job, and input that must be refused.
+    job = d/'job.json'
+    job.write_text(json.dumps([{'type': 'static', 'plane': 4, 'depth': -8}]))
+    invoke('--mvc-bluray3d', *common, '--mvc-plane-job', job, '-o', out, src)
+    assert planes(out)[1][4] == bytes([depth_byte(-8)])*frames, 'batch job'
+    for bad in ('0:0', '32:5', '0:128', '0:-128', '0', 'x:5', '0:5:-5:1', '0:1:5:0'):
+        invoke('--mvc-bluray3d', *common, '--mvc-plane', bad, '-o', out, src, ok=False)
+    invoke('--mvc-bluray3d', *common, '--mvc-plane', '1:5', '--mvc-plane', '0-2:6', '-o', out, src, ok=False)
+    invoke('--mvc-bluray3d', *common, '--mvc-plane-job', d/'missing.json', '-o', out, src, ok=False)
 
     # Explicit options win, in any order.
     for args in (['--slices', '4', '--mvc-bluray3d'], ['--mvc-bluray3d', '--slices', '4']):

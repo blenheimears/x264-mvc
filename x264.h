@@ -539,7 +539,8 @@ typedef struct x264_param_t
      * Owned by the MVC CLI until both x264 encoder instances have closed. */
     struct x264_mvc_shared_rc_t *mvc_shared_rc; /* borrowed; MVC only */
     int mvc_view_index; /* 0: base, 1: dependent */
-    int mvc_key_bits;   /* what the MVC writer adds to the dependent view of a keyframe */
+    int mvc_key_bits;     /* what the MVC writer adds to the dependent view of a keyframe, */
+    int mvc_key_interval; /* and to every picture this far after the last one that got it */
     const float *mvc_joint_qscale;
     int mvc_joint_frames;
     int b_vfr_input;            /* VFR input.  If 1, use timebase and timestamps for ratecontrol purposes.

@@ -145,20 +145,19 @@ static int mvc_write_prefix( FILE *out, uint8_t ref_idc_bits, int idr, int inter
     return mvc_start( out ) || mvc_write( out, hdr, 4 );
 }
 /* Offset metadata (Annex A.3.6): how far graphics are shifted for each frame. All
- * 32 sequences (3D planes) the format allows, each with offset zero, which is
- * direction 1, value 0: a tool can then set depths in place, without moving any
- * other data. The muxer fills in the PTS. An MVC scalable nesting message for all
+ * 32 sequences (3D planes) the format allows. Those without a depth get offset
+ * zero, which is direction 1, value 0: a tool can then set depths in place, without
+ * moving any other data. No byte is zero, so nothing needs escaping. The muxer fills in the PTS. An MVC scalable nesting message for all
  * views carries the user data. */
-#define MVC_OFFSET_SEQUENCES 32
-#define MVC_MAX_OFFSET_FRAMES 127
+#define MVC_OFFSET_SEQUENCES X264_MVC_PLANES
 static int mvc_offsets_user( int frames ) { return 30 + MVC_OFFSET_SEQUENCES * frames; }
 /* The nested message with its header: type, size (7.3.2.3.1), payload. */
 static int mvc_offsets_nest( int frames ) { int u = mvc_offsets_user( frames ); return 1 + 1 + u/255 + 1 + u; }
 /* The whole NAL unit with its start code. */
 static int mvc_offsets_bytes( int frames ) { int n = mvc_offsets_nest( frames ); return 4 + 1 + 1 + n/255 + 1 + n + 1; }
-int x264_mvc_bluray_key_bytes( int gop )
+int x264_mvc_bluray_key_bytes( const x264_mvc_bluray_t *b )
 {
-    return 31 /* nested buffering period */ + mvc_offsets_bytes( gop );
+    return (b->disc ? 31 : 0) /* nested buffering period */ + (b->frame_rate ? mvc_offsets_bytes( b->gop ) : 0);
 }
 static int mvc_put_sei_size( uint8_t *p, int size )
 {
@@ -171,9 +170,9 @@ static int mvc_write_offsets( FILE *out, const x264_mvc_bluray_t *b, int frames 
 {
     static const uint8_t guid[20] = { 0x17,0xee,0x8c,0x60,0xf8,0x4d,0x11,0xd9,0x8c,0xd6,
                                       0x08,0x00,0x20,0x0c,0x9a,0x66,'O','F','M','D' };
-    uint8_t m[80 + MVC_OFFSET_SEQUENCES * MVC_MAX_OFFSET_FRAMES];
+    uint8_t m[80 + MVC_OFFSET_SEQUENCES * X264_MVC_MAX_OFFSET_FRAMES];
     int n = 0;
-    if( frames < 1 || frames > MVC_MAX_OFFSET_FRAMES ) return -1;
+    if( frames < 1 || frames > X264_MVC_MAX_OFFSET_FRAMES ) return -1;
     m[n++] = 0; m[n++] = 0; m[n++] = 0; m[n++] = 1;
     m[n++] = 6;
     m[n++] = 37; n += mvc_put_sei_size( m + n, mvc_offsets_nest( frames ) ); /* MVC scalable nesting */
@@ -185,13 +184,18 @@ static int mvc_write_offsets( FILE *out, const x264_mvc_bluray_t *b, int frames 
     m[n++] = 0x80 | MVC_OFFSET_SEQUENCES; /* number of offset sequences */
     m[n++] = frames;
     m[n++] = 0x80; m[n++] = 0;
-    memset( m + n, 0x80, MVC_OFFSET_SEQUENCES * frames ); n += MVC_OFFSET_SEQUENCES * frames;
+    if( !b->planes )
+        memset( m + n, 0x80, MVC_OFFSET_SEQUENCES * frames );
+    else
+        for( int i = 0; i < MVC_OFFSET_SEQUENCES; i++ )
+            if( x264_mvc_planes_read( b->planes, i, b->first, frames, m + n + i * frames ) ) return -1;
+    n += MVC_OFFSET_SEQUENCES * frames;
     m[n++] = 0x80;
     return mvc_write( out, m, n );
 }
 int x264_mvc_bluray_finish( FILE *depout, x264_mvc_bluray_t *b )
 {
-    if( !b || !b->frame_rate || !b->frames || b->frames >= b->gop ) return 0;
+    if( !b->frame_rate || !b->frames || b->frames >= b->gop ) return 0;
     if( b->pos < 0 )
     {
         fprintf( stderr, "x264 MVC [warning]: output cannot seek, the last offset metadata names %d frames instead of %d\n",
@@ -209,10 +213,11 @@ int x264_mvc_bluray_finish( FILE *depout, x264_mvc_bluray_t *b )
     free( tail );
     return error ? -1 : 0;
 }
-static int mvc_start_gop( FILE *out, x264_mvc_bluray_t *b )
+static int mvc_start_offsets( FILE *out, x264_mvc_bluray_t *b )
 {
     if( x264_mvc_bluray_finish( out, b ) ) return -1; /* a forced keyframe came early */
     b->pos = ftell( out );
+    b->first += b->frames; /* in display order too, as a GOP is closed */
     b->frames = 0;
     return mvc_write_offsets( out, b, b->gop );
 }
@@ -270,14 +275,14 @@ static int mvc_write_timing( FILE *out, const x264_nal_t *nal, int count, int ty
 /* Order of A.3.5: buffering period, offset metadata, others. */
 static int mvc_write_dep_sei( FILE *out, const x264_nal_t *base, int count, int first, x264_mvc_bluray_t *b )
 {
-    return mvc_write_timing( out, base, count, 0 ) || (first && mvc_start_gop( out, b )) ||
-           mvc_write_timing( out, base, count, 1 );
+    return (b->disc && mvc_write_timing( out, base, count, 0 )) ||
+           (b->frame_rate && (first || b->frames >= b->gop) && mvc_start_offsets( out, b )) ||
+           (b->disc && mvc_write_timing( out, base, count, 1 ));
 }
 int x264_mvc_write_au( FILE *out, FILE *depout, const x264_nal_t *base, int base_count,
                        const x264_nal_t *dep, int dep_count, int level_idc, unsigned mask,
                        x264_mvc_bluray_t *bluray )
 {
-    if( bluray && !bluray->frame_rate ) bluray = NULL;
     if( !out || !depout || (!base && base_count) || (!dep && dep_count) ) return -1;
     int params_done = 0, prefix_done = 0, has_params = 0;
     for( int i = 0; i < dep_count; ++i )
@@ -305,8 +310,8 @@ int x264_mvc_write_au( FILE *out, FILE *depout, const x264_nal_t *base, int base
         }
         if( depout == out && (type == 1 || type == 5) && !prefix_done )
         {
-            if( bluray ? mvc_write_dep_sei( out, base, base_count, has_params, bluray )
-                       : mvc_write_prefix( out, p[sc], type == 5, !!mask ) ) return -1;
+            if( mvc_write_dep_sei( out, base, base_count, has_params, bluray ) ||
+                (!bluray->disc && mvc_write_prefix( out, p[sc], type == 5, !!mask )) ) return -1;
             prefix_done = 1;
         }
         if( mvc_write( out, p, n ) ) return -1;
@@ -319,8 +324,8 @@ int x264_mvc_write_au( FILE *out, FILE *depout, const x264_nal_t *base, int base
             uint8_t t = q[qsc] & 31;
             if( (t == 7 || t == 8) && mvc_write_dep_param( depout, &dep[j], level_idc, mask ) ) return -1;
         }
-    if( bluray && depout != out && mvc_write_dep_sei( depout, base, base_count, has_params, bluray ) ) return -1;
-    if( bluray ) bluray->frames++;
+    if( depout != out && mvc_write_dep_sei( depout, base, base_count, has_params, bluray ) ) return -1;
+    bluray->frames++;
     for( int i = 0; i < dep_count; ++i )
     {
         const uint8_t *p; size_t sc, n;

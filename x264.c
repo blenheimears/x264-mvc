@@ -1010,6 +1010,16 @@ static void help( x264_param_t *defaults, int longhelp )
     H0( "      --mvc-split <auto|even|1-99>       How the views share the combined limits (default auto)\n"
         "                                          auto: each view gets what its content needs\n"
         "                                          even or a number: fixed percentage for the base view\n" );
+    H0( "      --mvc-plane <planes:depth>        Fixed depth of 3D planes 0-31, for subtitles in depth (-127..127, not 0).\n"
+        "                                          Planes as 5, 0-3 or 0-3,7. The option can be repeated\n" );
+    H0( "      --mvc-plane <planes:min:max:interval>  Sweep between two depths, one step every <interval> pictures\n" );
+    H0( "      --mvc-plane-job <file>            Fixed depths and sweeps from a 3DPlaneForge batch job (JSON)\n" );
+    H0( "      --mvc-plane-json <path>           Depth of every picture from plane JSON, a file or a directory\n" );
+    H0( "      --mvc-plane-ofs <path>            The same from an OFS file or a directory of them\n" );
+    H0( "      --mvc-plane-target <planes>       Planes the JSON or OFS planes go to (default: their own numbers)\n" );
+    H0( "      --mvc-plane-fill <depth>          Accept JSON or OFS planes of another length than the video: a shorter one\n"
+        "                                          goes on with this depth, a longer one gets it everywhere\n" );
+    H0( "      --mvc-plane-force                 Write depth 0, which is not valid, as +1\n" );
     H0( "      MVC --pass 1/2 uses --stats.base and --stats.dependent; pass 1 emits no video\n" );
     H0( "      --mvc-serial               Code the views in turn, not at the same time (diagnostics)\n" );
     H0( "      --mvc-pipeline-depth <1-8>  Accepted for compatibility, has no effect\n" );
@@ -1074,7 +1084,14 @@ typedef enum
     OPT_MVC_COMBINED_VBV_MAXRATE,
     OPT_MVC_COMBINED_VBV_BUFSIZE,
     OPT_MVC_SERIAL,
-    OPT_MVC_PIPELINE_DEPTH
+    OPT_MVC_PIPELINE_DEPTH,
+    OPT_MVC_PLANE,
+    OPT_MVC_PLANE_JOB,
+    OPT_MVC_PLANE_JSON,
+    OPT_MVC_PLANE_OFS,
+    OPT_MVC_PLANE_TARGET,
+    OPT_MVC_PLANE_FILL,
+    OPT_MVC_PLANE_FORCE
 } OptionsOPT;
 
 static char short_options[] = "8A:B:b:f:hI:i:m:o:p:q:r:t:Vvw";
@@ -1105,6 +1122,13 @@ static struct option long_options[] =
     { "mvc-combined-vbv-bufsize", required_argument, NULL, OPT_MVC_COMBINED_VBV_BUFSIZE },
     { "mvc-serial",           no_argument,       NULL, OPT_MVC_SERIAL },
     { "mvc-pipeline-depth",   required_argument, NULL, OPT_MVC_PIPELINE_DEPTH },
+    { "mvc-plane", required_argument, NULL, OPT_MVC_PLANE },
+    { "mvc-plane-job", required_argument, NULL, OPT_MVC_PLANE_JOB },
+    { "mvc-plane-json", required_argument, NULL, OPT_MVC_PLANE_JSON },
+    { "mvc-plane-ofs", required_argument, NULL, OPT_MVC_PLANE_OFS },
+    { "mvc-plane-target", required_argument, NULL, OPT_MVC_PLANE_TARGET },
+    { "mvc-plane-fill", required_argument, NULL, OPT_MVC_PLANE_FILL },
+    { "mvc-plane-force", no_argument, NULL, OPT_MVC_PLANE_FORCE },
     { "help",                 no_argument,       NULL, 'h' },
     { "longhelp",             no_argument,       NULL, OPT_LONGHELP },
     { "fullhelp",             no_argument,       NULL, OPT_FULLHELP },
@@ -1667,6 +1691,17 @@ static int parse( int argc, char **argv, x264_param_t *param, cli_opt_t *opt )
                 b_mvc_option = 1;
                 break;
             }
+            case OPT_MVC_PLANE:
+                b_mvc_option = 1;
+                FAIL_IF_ERROR( opt->mvc.planes.count == X264_MVC_PLANES, "more than %d --mvc-plane options\n", X264_MVC_PLANES );
+                opt->mvc.planes.plane[opt->mvc.planes.count++] = optarg;
+                break;
+            case OPT_MVC_PLANE_JOB: b_mvc_option = 1; opt->mvc.planes.job = optarg; break;
+            case OPT_MVC_PLANE_JSON: b_mvc_option = 1; opt->mvc.planes.json = optarg; break;
+            case OPT_MVC_PLANE_OFS: b_mvc_option = 1; opt->mvc.planes.ofs = optarg; break;
+            case OPT_MVC_PLANE_TARGET: b_mvc_option = 1; opt->mvc.planes.target = optarg; break;
+            case OPT_MVC_PLANE_FILL: b_mvc_option = 1; opt->mvc.planes.fill = optarg; break;
+            case OPT_MVC_PLANE_FORCE: b_mvc_option = 1; opt->mvc.planes.force = 1; break;
             case 'o':
                 output_filename = optarg;
                 break;

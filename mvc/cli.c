@@ -314,8 +314,9 @@ static int mvc_pair_feed( mvc_pair_state_t *s, x264_picture_t *input )
     if( !s->stats_only )
     {
         /* Count what the MVC structure adds too: 3 bytes per slice, prefix NAL or nested messages. */
-        size_t bytes[2] = { (size_t)base_job->base_size + (s->bluray.frame_rate ? 0 : 8), (size_t)size + 3 * (size_t)dep_count +
-                            (s->bluray.frame_rate ? 24 + (dep_meta.b_keyframe ? x264_mvc_bluray_key_bytes( s->bluray.gop ) : 0) : 0) };
+        size_t bytes[2] = { (size_t)base_job->base_size + (s->bluray.disc ? 0 : 8), (size_t)size + 3 * (size_t)dep_count +
+                            (s->bluray.disc ? 24 : 0) +
+                            (dep_meta.b_keyframe || s->bluray.frames >= s->bluray.gop ? x264_mvc_bluray_key_bytes( &s->bluray ) : 0) };
         if( s->view_vbv )
         {
             mvc_account( s, &s->view_hrd[0], "base view", bytes[0] );
@@ -621,6 +622,12 @@ int x264_mvc_cli_encode( const x264_param_t *param, const x264_mvc_cli_opts_t *o
     if( opt->requested_frames ) settings.i_frame_total = opt->requested_frames;
     else if( opt->layout == 2 && settings.i_frame_total > 0 ) settings.i_frame_total /= 2;
     if( !stats_only && !opt->output_filename ) goto done;
+    if( x264_mvc_planes_wanted( &opt->planes ) )
+    {
+        /* With alternating frames the number of pairs is only an estimate. */
+        if( !(pair.bluray.planes = x264_mvc_planes_open( &opt->planes, mvc_disc_rate( &settings ), opt->layout == 2 ? 0 : param->i_frame_total )) )
+            goto done;
+    }
     if( combined_hrd )
     {
         int *rate = &settings.rc.i_vbv_max_bitrate, *buf = &settings.rc.i_vbv_buffer_size;
@@ -700,14 +707,23 @@ int x264_mvc_cli_encode( const x264_param_t *param, const x264_mvc_cli_opts_t *o
     if( x264_pthread_mutex_init( &shared.mutex, NULL ) ) goto done;
     if( x264_pthread_cond_init( &shared.cond, NULL ) ) { x264_pthread_mutex_destroy( &shared.mutex ); goto done; }
     shared_ready = 1;
-    if( opt->bluray3d )
+    pair.bluray.gop = MVC_MIN( (unsigned)settings.i_keyint_max, X264_MVC_MAX_OFFSET_FRAMES );
+    if( opt->bluray3d || pair.bluray.planes )
     {
         pair.bluray.frame_rate = mvc_disc_rate( &settings );
-        pair.bluray.gop = MVC_MIN( settings.i_keyint_max, 120 );
+        pair.bluray.disc = opt->bluray3d && pair.bluray.frame_rate;
+        if( !pair.bluray.frame_rate && pair.bluray.planes )
+        {
+            fprintf( stderr, "x264 MVC [warning]: no disc frame rate, so the 3D planes are marked as 23.976 fps\n" );
+            pair.bluray.frame_rate = 1;
+        }
         if( !pair.bluray.frame_rate )
             fprintf( stderr, "x264 MVC [warning]: no disc frame rate code, so no offset metadata\n" );
         else
-            settings.mvc_key_bits = 8 * x264_mvc_bluray_key_bytes( pair.bluray.gop );
+        {
+            settings.mvc_key_bits = 8 * x264_mvc_bluray_key_bytes( &pair.bluray );
+            settings.mvc_key_interval = pair.bluray.gop;
+        }
     }
     if( mvc_open( &base, &settings, opt->prediction_mask, 0, &view_opt, w, h, base_threads, base_stats, target_base, &plan,
                   shared.s.vbv || shared.s.abr ? &shared : NULL ) ||
@@ -814,12 +830,14 @@ int x264_mvc_cli_encode( const x264_param_t *param, const x264_mvc_cli_opts_t *o
             if( opt->bluray3d ) goto done;
         }
     }
+    if( !stats_only ) x264_mvc_planes_finish( pair.bluray.planes, written );
     fprintf( stderr, "x264 MVC: %" PRId64 " stereo pairs %s\n", written, stats_only ? "analyzed (no video written)" : "encoded" );
     result = 0;
 done:
     mvc_step_close( &step );
     if( shared_ready ) { x264_pthread_cond_destroy( &shared.cond ); x264_pthread_mutex_destroy( &shared.mutex ); }
     mvc_pair_destroy( &pair );
+    x264_mvc_planes_close( pair.bluray.planes );
     if( result ) fprintf( stderr, "x264 [error]: MVC encode failed; verify input layouts and constraints\n" );
     if( allocated >= 5 ) x264_picture_clean( &right[1] );
     if( allocated >= 4 ) x264_picture_clean( &right[0] );

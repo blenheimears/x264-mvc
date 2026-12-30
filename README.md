@@ -138,7 +138,7 @@ For additional encoder options, run `x264 --fullhelp`. The normal 2D x264 option
 | Peak of both views together | 40000 kb/s | 60000 kb/s |
 | Buffer of both views together | 20000 kbit | 20000 kbit |
 | Deblocking filter | on | off while the peak is above 48000 kb/s, as the format requires |
-| The same in both | level 4.1, 6 slices per view, 3 B pictures, 3 references per view, a keyframe every second, offset metadata with all 32 3D planes (empty, ready for depths), no view above 40000 kb/s, no inter-view prediction of B pictures | |
+| The same in both | level 4.1, 6 slices per view, 3 B pictures, 3 references per view, a keyframe every second, offset metadata with all 32 3D planes (empty unless you [set depths](#3d-planes-subtitles-in-depth)), no view above 40000 kb/s, no inter-view prediction of B pictures | |
 
 ```sh
 x264 --mvc-bluray3d --mvc-layout tb --preset slower --crf 18 --fps 24000/1001 \
@@ -146,6 +146,35 @@ x264 --mvc-bluray3d --mvc-layout tb --preset slower --crf 18 --fps 24000/1001 \
 ```
 
 Every option given explicitly overrides a preset, with a warning when the result leaves the format. Without a preset nothing is limited. The values follow the public [BDA white paper 2.B, July 2011](https://web.archive.org/web/2012/http://www.blu-raydisc.com/assets/Downloadablefile/BD-ROM-AV-WhitePaper_110712.pdf), chapter 6 and Annex A. It has three picture formats in 3D: 1920x1080 at 23.976, 1280x720 at 59.94 and 1280x720 at 50.
+
+### 3D planes: subtitles in depth
+
+A Blu-ray 3D player moves subtitles and menus towards the viewer or away by the depth of a **3D plane**, one value for every picture. These options write the depths while encoding, so nothing has to be changed afterwards. They work with any MVC settings, with or without a preset. As soon as one is used, all 32 planes are written; those without a depth are empty. The presets always write them, so that depths can still be set later. The options take the same values and files as [3DPlaneForge](https://github.com/NTM-3D/3DPlaneForge) and give the same result.
+
+| Option | Meaning |
+| --- | --- |
+| `--mvc-plane PLANES:DEPTH` | Fixed depth, from -127 to 127. `PLANES` is `5`, `0-3` or `0-3,7`. Can be repeated |
+| `--mvc-plane PLANES:MIN:MAX:INTERVAL` | Sweep between two depths, one step every `INTERVAL` pictures |
+| `--mvc-plane-job FILE` | Batch job (JSON) with fixed depths and sweeps |
+| `--mvc-plane-json PATH` | Depth of every picture from plane JSON: one file, or a directory with `3D-Plane-NN.json` |
+| `--mvc-plane-ofs PATH` | The same from OFS: one file, or a directory with `3D-Plane-NN.ofs` |
+| `--mvc-plane-target PLANES` | Where the JSON or OFS planes go: the first of a row, or one plane for each. Without it they keep their numbers |
+| `--mvc-plane-fill DEPTH` | Accept JSON or OFS planes of another length than the video. A shorter one goes on with this depth, a longer one gets it everywhere |
+| `--mvc-plane-force` | Write depth 0 as +1 |
+
+```sh
+# Plane 0 at depth 5, planes 1 to 3 at -10
+x264 --mvc-bluray3d --mvc-layout tb --mvc-plane 0:5 --mvc-plane 1-3:-10 -o movie.mvc top-bottom.y4m
+
+# The planes of a disc, exported with 3DPlaneForge, and a fixed one besides
+x264 --mvc-bluray3d --mvc-layout tb --mvc-plane-json planes.json --mvc-plane 31:8 -o movie.mvc top-bottom.y4m
+```
+
+- Depth 0 marks an empty plane and is refused, as in 3DPlaneForge.
+- A plane can be set only once; the sources can be combined as long as they name different planes.
+- Everything is checked before encoding starts. With piped input the length of the video is not known then: a plane that turns out too short is empty at the end (or gets the fill depth), one that is too long is cut, and the encoder says so.
+- A message holds the depths of at most 127 pictures. Discs have one per keyframe; with a longer keyframe distance the encoder writes more of them in between, as 3DPlaneForge does.
+- A subtitle track uses a plane only when the disc says so: `3d-plane=N` for the track in tsMuxeR, or `-set-sub-plane` in 3DPlaneForge.
 
 ## Current limitations
 

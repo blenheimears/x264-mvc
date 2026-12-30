@@ -187,7 +187,12 @@ static int update_vbv( x264_t *h, int bits );
 static void update_vbv_plan( x264_t *h, int overhead );
 static void mvc_shared_limits( x264_t *h );
 /* MVC: bits the writer adds to the current picture pair, all in the dependent view. */
-static inline int mvc_extra_bits( x264_t *h ) { return h->fenc->b_keyframe ? h->param.mvc_key_bits : 0; }
+static inline int mvc_extra_bits( x264_t *h )
+{
+    if( !h->param.mvc_key_bits ) return 0;
+    /* GOPs are closed, so the keyframe has the same number in coding and display order. */
+    return (h->i_frame - h->frames.i_last_keyframe) % h->param.mvc_key_interval ? 0 : h->param.mvc_key_bits;
+}
 static float predict_size( predictor_t *p, float q, float var );
 static void update_predictor( predictor_t *p, float q, float var, float bits );
 
