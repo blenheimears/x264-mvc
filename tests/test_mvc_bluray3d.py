@@ -98,7 +98,25 @@ with tempfile.TemporaryDirectory(prefix='x264-mvc-bd3d-') as work:
         assert sizes_now == sizes and got[:6] + got[7:] == [empty]*31, f'sweep: {mode}'
         assert {depth_byte(x) for x in (-3, -2, -1, 1, 2, 3)} == set(got[6]), f'sweep: {mode}'
     invoke('--mvc', *common, '-o', out, src)
-    assert planes(out)[0] == [], 'offset metadata nobody asked for'
+    assert planes(out) == ([60], [empty]*32) and 14 not in [n[0] & 31 for n in nals(out)], 'default structure'
+    piped = subprocess.run([EXE, '--mvc', *common, '-o', '-', str(src)], capture_output=True, timeout=120)
+    assert piped.returncode == 0 and piped.stdout == out.read_bytes(), 'output to a pipe'
+
+    # Input with the right eye first gives the same stream as the usual order.
+    y4m, half = src.read_bytes(), 512*384
+    start = y4m.index(b'\n') + 1
+    size = len(b'FRAME\n') + 512*768*3//2
+    swapped = d/'bt.y4m'
+    with open(swapped, 'wb') as f:
+        f.write(y4m[:start])
+        for i in range(start, len(y4m), size):
+            p = y4m[i+6:i+size]
+            u, v = p[2*half:2*half+half//2], p[2*half+half//2:]
+            f.write(b'FRAME\n' + p[half:2*half] + p[:half] + b''.join(c[half//4:] + c[:half//4] for c in (u, v)))
+    invoke('--mvc', *common, '--mvc-swap-eyes', '-o', d/'swapped.mvc', swapped)
+    assert (d/'swapped.mvc').read_bytes() == out.read_bytes(), 'swapped eyes'
+    invoke('--mvc', *common, '-o', d/'swapped.mvc', swapped)
+    assert (d/'swapped.mvc').read_bytes() != out.read_bytes(), 'the test cannot tell the eyes apart'
 
     # A GOP longer than the 127 pictures of one message gets several.
     long_src = d/'long.y4m'
@@ -116,6 +134,20 @@ with tempfile.TemporaryDirectory(prefix='x264-mvc-bd3d-') as work:
         invoke('--mvc-bluray3d', *common, '--mvc-plane', bad, '-o', out, src, ok=False)
     invoke('--mvc-bluray3d', *common, '--mvc-plane', '1:5', '--mvc-plane', '0-2:6', '-o', out, src, ok=False)
     invoke('--mvc-bluray3d', *common, '--mvc-plane-job', d/'missing.json', '-o', out, src, ok=False)
+
+    # A preset is only a collection of options: the same ones by hand give the same stream.
+    hand = ['--mvc', '--mvc-no-inter-b', '--bluray-compat', '--aud', '--pic-struct',
+            '--level', '4.1', '--slices', '6', '--bframes', '3', '--ref', '3', '--weightp', '1', '--sar', '1:1',
+            '--keyint', '24', '--vbv-maxrate', '40000', '--vbv-bufsize', '20000',
+            '--mvc-dependent-vbv-maxrate', '40000', '--mvc-dependent-vbv-bufsize', '20000', '--mvc-combined-vbv-bufsize', '20000']
+    for preset, extra in (('--mvc-bluray3d', ['--mvc-combined-vbv-maxrate', '40000']),
+                          ('--mvc-bluray3d-max', ['--mvc-combined-vbv-maxrate', '60000', '--no-deblock'])):
+        a, b = d/'preset.mvc', d/'hand.mvc'
+        invoke(preset, *common, '--crf', '30', '-o', a, src)
+        invoke(*hand, *extra, *common, '--crf', '30', '-o', b, src)
+        assert a.read_bytes() == b.read_bytes(), f'{preset} is more than its options'
+    invoke('--mvc-bluray3d', '--mvc-no-bluray-compat', '--mvc-no-empty-planes', *common, '-o', out, src)
+    assert planes(out)[0] == [] and 14 in [n[0] & 31 for n in nals(out)], 'parts of a preset turned off'
 
     # Explicit options win, in any order.
     for args in (['--slices', '4', '--mvc-bluray3d'], ['--mvc-bluray3d', '--slices', '4']):

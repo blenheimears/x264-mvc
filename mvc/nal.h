@@ -16,7 +16,9 @@ typedef struct
     int disc;        /* the whole structure, otherwise plain Annex H */
     int frame_rate;  /* disc frame rate code for the offset metadata, 0: none */
     int gop;         /* frames a message names, unless a keyframe comes earlier */
+    int named;       /* frames the last message names */
     int frames;      /* frames written since the last message */
+    int64_t total;   /* expected length of the video, 0: unknown */
     int64_t first;   /* number of the first of them */
     x264_mvc_planes_t *planes; /* depths, NULL: all planes stay empty */
     int64_t pos;     /* where its message starts, -1 if the output cannot seek */

@@ -92,8 +92,8 @@ static int mvc_open( mvc_view_t *view, const x264_param_t *source, unsigned mask
     p->i_scenecut_threshold = 0;
     /* With slice threading the slice count IS the thread count. Blu-ray 3D wants
      * six slices per view; the CPU count must not decide this. */
-    int slices = p->i_slice_count > 0 ? p->i_slice_count : opt->bluray3d ? 6 : 4;
-    p->i_threads = opt->bluray3d || p->b_bluray_compat || p->i_slice_count > 0 ? slices : MVC_MIN( view_threads, slices );
+    int slices = p->i_slice_count > 0 ? p->i_slice_count : 4;
+    p->i_threads = p->b_bluray_compat || p->i_slice_count > 0 ? slices : MVC_MIN( view_threads, slices );
     p->i_slice_count = 0;
     if( dependent && mask ) p->analyse.i_weighted_pred = X264_WEIGHTP_NONE;
     if( p->b_interlaced || p->b_fake_interlaced ||
@@ -478,10 +478,12 @@ static int mvc_disc_rate( const x264_param_t *p )
     return 0;
 }
 
-/* --mvc-bluray3d: fill in what the user left open. A player reads a disc at
- * 48 Mb/s, both views, audio and overhead included, and the clip of the second
- * view at 35 Mb/s. Explicit settings always win; they only get a warning. */
-static void mvc_bluray_preset( x264_param_t *p, x264_mvc_cli_opts_t *o, int w, int h )
+/* --mvc-bluray3d: fill in what the user left open and depends on other settings; x264.c
+ * sets the rest. This must only choose values the user could give as options too, so
+ * that a preset and the same options by hand write the same stream. A player reads a
+ * disc at 48 Mb/s, both views, audio and overhead included, and the clip of the second
+ * view at 35 Mb/s. */
+static void mvc_bluray_preset( x264_param_t *p, x264_mvc_cli_opts_t *o )
 {
     double fps = (double)p->i_fps_num / p->i_fps_den;
     if( p->i_keyint_max < 0 )
@@ -497,8 +499,20 @@ static void mvc_bluray_preset( x264_param_t *p, x264_mvc_cli_opts_t *o, int w, i
         p->b_aud = 1;
         p->i_nal_hrd = X264_NAL_HRD_VBR;
     }
+    if( !o->base_percent )
+    {
+        /* The most the format allows for one view. */
+        if( p->rc.i_vbv_max_bitrate <= 0 ) p->rc.i_vbv_max_bitrate = MVC_MIN( o->combined_vbv_maxrate, 40000 );
+        if( o->dependent_vbv_maxrate <= 0 ) o->dependent_vbv_maxrate = MVC_MIN( o->combined_vbv_maxrate, 40000 );
+        if( p->rc.i_vbv_buffer_size <= 0 ) p->rc.i_vbv_buffer_size = MVC_MIN( o->combined_vbv_bufsize, 30000 );
+        if( o->dependent_vbv_bufsize <= 0 ) o->dependent_vbv_bufsize = MVC_MIN( o->combined_vbv_bufsize, 30000 );
+    }
+}
 
-    /* The limits below: BDA white paper 2.B, July 2011, Figure 6-3 and Annex A. */
+/* The limits of the format: BDA white paper 2.B, July 2011, Figure 6-3 and Annex A. */
+static void mvc_bluray_check( const x264_param_t *p, const x264_mvc_cli_opts_t *o, int w, int h )
+{
+    double fps = (double)p->i_fps_num / p->i_fps_den;
     int rate = mvc_disc_rate( p );
 #define BD_WARN( cond, ... ) if( cond ) fprintf( stderr, "x264 MVC [warning]: outside the Blu-ray 3D format: " __VA_ARGS__ )
     BD_WARN( !(w == 1920 && h == 1080 && rate == 1) && !(w == 1280 && h == 720 && rate >= 6),
@@ -610,7 +624,8 @@ int x264_mvc_cli_encode( const x264_param_t *param, const x264_mvc_cli_opts_t *o
         settings.i_timebase_num = settings.i_fps_den;
         settings.i_timebase_den = settings.i_fps_num;
     }
-    if( opt->bluray3d ) mvc_bluray_preset( &settings, &view_opt, w, h );
+    if( opt->bluray3d ) mvc_bluray_preset( &settings, &view_opt );
+    if( param->b_bluray_compat ) mvc_bluray_check( &settings, &view_opt, w, h );
     /* Separate per-eye and aggregate buffers share the same nominal fps. */
     if( opt->combined_vbv_maxrate && settings.i_fps_num && settings.i_fps_den &&
         !param->rc.b_stat_write )
@@ -643,10 +658,10 @@ int x264_mvc_cli_encode( const x264_param_t *param, const x264_mvc_cli_opts_t *o
         else
         {
             /* Only the total counts. Limits of a single view are its own ceiling. */
-            if( *rate <= 0 ) *rate = MVC_MIN( opt->combined_vbv_maxrate, opt->bluray3d ? 40000 : INT_MAX );
-            if( *dep_rate <= 0 ) *dep_rate = MVC_MIN( opt->combined_vbv_maxrate, opt->bluray3d ? 40000 : INT_MAX );
-            if( *buf <= 0 ) *buf = MVC_MIN( opt->combined_vbv_bufsize, opt->bluray3d ? 30000 : INT_MAX );
-            if( *dep_buf <= 0 ) *dep_buf = MVC_MIN( opt->combined_vbv_bufsize, opt->bluray3d ? 30000 : INT_MAX );
+            if( *rate <= 0 ) *rate = opt->combined_vbv_maxrate;
+            if( *dep_rate <= 0 ) *dep_rate = opt->combined_vbv_maxrate;
+            if( *buf <= 0 ) *buf = opt->combined_vbv_bufsize;
+            if( *dep_buf <= 0 ) *dep_buf = opt->combined_vbv_bufsize;
             shared.s.vbv = 1;
             shared.s.rate = opt->combined_vbv_maxrate * 1000.;
             shared.s.size = opt->combined_vbv_bufsize * 1000.;
@@ -708,23 +723,19 @@ int x264_mvc_cli_encode( const x264_param_t *param, const x264_mvc_cli_opts_t *o
     if( x264_pthread_cond_init( &shared.cond, NULL ) ) { x264_pthread_mutex_destroy( &shared.mutex ); goto done; }
     shared_ready = 1;
     pair.bluray.gop = MVC_MIN( (unsigned)settings.i_keyint_max, X264_MVC_MAX_OFFSET_FRAMES );
-    if( opt->bluray3d || pair.bluray.planes )
+    pair.bluray.disc = opt->bluray_compat;
+    pair.bluray.total = settings.i_frame_total;
+    if( opt->empty_planes || pair.bluray.planes )
     {
         pair.bluray.frame_rate = mvc_disc_rate( &settings );
-        pair.bluray.disc = opt->bluray3d && pair.bluray.frame_rate;
-        if( !pair.bluray.frame_rate && pair.bluray.planes )
+        if( !pair.bluray.frame_rate )
         {
-            fprintf( stderr, "x264 MVC [warning]: no disc frame rate, so the 3D planes are marked as 23.976 fps\n" );
+            if( pair.bluray.planes ) fprintf( stderr, "x264 MVC [warning]: no disc frame rate, so the 3D planes are marked as 23.976 fps\n" );
             pair.bluray.frame_rate = 1;
         }
-        if( !pair.bluray.frame_rate )
-            fprintf( stderr, "x264 MVC [warning]: no disc frame rate code, so no offset metadata\n" );
-        else
-        {
-            settings.mvc_key_bits = 8 * x264_mvc_bluray_key_bytes( &pair.bluray );
-            settings.mvc_key_interval = pair.bluray.gop;
-        }
     }
+    settings.mvc_key_bits = 8 * x264_mvc_bluray_key_bytes( &pair.bluray );
+    settings.mvc_key_interval = pair.bluray.gop;
     if( mvc_open( &base, &settings, opt->prediction_mask, 0, &view_opt, w, h, base_threads, base_stats, target_base, &plan,
                   shared.s.vbv || shared.s.abr ? &shared : NULL ) ||
         mvc_open( &dependent, &settings, opt->prediction_mask, 1, &view_opt, w, h, dep_threads, dep_stats, target_dep, &plan,
@@ -771,21 +782,23 @@ int x264_mvc_cli_encode( const x264_param_t *param, const x264_mvc_cli_opts_t *o
                             opt->layout == 3 );
             if( b ) goto done;
         }
+        /* What comes first in the input, and what comes second. */
         x264_picture_t *eye = &right[submitted & 1];
+        x264_picture_t *first = opt->swap_eyes ? eye : &left, *second = opt->swap_eyes ? &left : eye;
         if( opt->layout == 0 )
         {
-            mvc_copy_region( &left, &src, 0, 0, w, h );
-            mvc_copy_region( eye, &src, w, 0, w, h );
+            mvc_copy_region( first, &src, 0, 0, w, h );
+            mvc_copy_region( second, &src, w, 0, w, h );
         }
         else if( opt->layout == 1 )
         {
-            mvc_copy_region( &left, &src, 0, 0, w, h );
-            mvc_copy_region( eye, &src, 0, h, w, h );
+            mvc_copy_region( first, &src, 0, 0, w, h );
+            mvc_copy_region( second, &src, 0, h, w, h );
         }
         else
         {
-            mvc_copy_region( &left, &src, 0, 0, w, h );
-            mvc_copy_region( eye, &src_right, 0, 0, w, h );
+            mvc_copy_region( first, &src, 0, 0, w, h );
+            mvc_copy_region( second, &src_right, 0, 0, w, h );
         }
         left.i_pts = eye->i_pts = submitted;
         if( mvc_step( &step, &base, &left, &right[!(submitted & 1)], !submitted ) ) goto done;
@@ -826,8 +839,8 @@ int x264_mvc_cli_encode( const x264_param_t *param, const x264_mvc_cli_opts_t *o
         if( s->violations )
         {
             fprintf( stderr, "x264 MVC [%s]: %" PRId64 " violations of the requested buffer; the stream does not meet its limits\n",
-                     opt->bluray3d ? "error" : "warning", s->violations );
-            if( opt->bluray3d ) goto done;
+                     param->b_bluray_compat ? "error" : "warning", s->violations );
+            if( param->b_bluray_compat ) goto done;
         }
     }
     if( !stats_only ) x264_mvc_planes_finish( pair.bluray.planes, written );

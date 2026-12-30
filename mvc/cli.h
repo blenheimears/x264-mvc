@@ -19,7 +19,10 @@ typedef struct {
     const char *output_filename;
     int user_fps;
     int base_percent; /* fixed part of the combined limits for the base view; 0: follow the content */
-    int bluray3d; /* preset for everything not set explicitly; 1: 48 Mb/s disc, 2: the most the format allows */
+    int bluray3d; /* Preset, only fills in options that were not given; 1: 48 Mb/s disc, 2: the most the format allows. */
+    int bluray_compat; /* Stream structure of Blu-ray 3D, on by default. */
+    int empty_planes; /* Write the 3D planes even if none has a depth, on by default. */
+    int swap_eyes; /* The input has the right eye first. */
     int requested_frames;
     x264_mvc_plane_opts_t planes; /* depths of the 3D planes */
     int serial_mode; /* Codes the views in turn instead of at the same time, for diagnostics. */

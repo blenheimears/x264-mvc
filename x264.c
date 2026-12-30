@@ -1010,6 +1010,10 @@ static void help( x264_param_t *defaults, int longhelp )
     H0( "      --mvc-split <auto|even|1-99>       How the views share the combined limits (default auto)\n"
         "                                          auto: each view gets what its content needs\n"
         "                                          even or a number: fixed percentage for the base view\n" );
+    H0( "      --mvc-swap-eyes            The input has the right eye first: exchange the eyes, so that the output has\n"
+        "                                          the left eye first as usual\n" );
+    H0( "      --mvc-no-bluray-compat    Write plain Annex H: prefix NAL units, no timing messages for the second view\n" );
+    H0( "      --mvc-no-empty-planes     Leave out the 3D planes unless one has a depth\n" );
     H0( "      --mvc-plane <planes:depth>        Fixed depth of 3D planes 0-31, for subtitles in depth (-127..127, not 0).\n"
         "                                          Planes as 5, 0-3 or 0-3,7. The option can be repeated\n" );
     H0( "      --mvc-plane <planes:min:max:interval>  Sweep between two depths, one step every <interval> pictures\n" );
@@ -1085,6 +1089,9 @@ typedef enum
     OPT_MVC_COMBINED_VBV_BUFSIZE,
     OPT_MVC_SERIAL,
     OPT_MVC_PIPELINE_DEPTH,
+    OPT_MVC_NO_BLURAY_COMPAT,
+    OPT_MVC_SWAP_EYES,
+    OPT_MVC_NO_EMPTY_PLANES,
     OPT_MVC_PLANE,
     OPT_MVC_PLANE_JOB,
     OPT_MVC_PLANE_JSON,
@@ -1122,6 +1129,9 @@ static struct option long_options[] =
     { "mvc-combined-vbv-bufsize", required_argument, NULL, OPT_MVC_COMBINED_VBV_BUFSIZE },
     { "mvc-serial",           no_argument,       NULL, OPT_MVC_SERIAL },
     { "mvc-pipeline-depth",   required_argument, NULL, OPT_MVC_PIPELINE_DEPTH },
+    { "mvc-no-bluray-compat", no_argument, NULL, OPT_MVC_NO_BLURAY_COMPAT },
+    { "mvc-swap-eyes", no_argument, NULL, OPT_MVC_SWAP_EYES },
+    { "mvc-no-empty-planes", no_argument, NULL, OPT_MVC_NO_EMPTY_PLANES },
     { "mvc-plane", required_argument, NULL, OPT_MVC_PLANE },
     { "mvc-plane-job", required_argument, NULL, OPT_MVC_PLANE_JOB },
     { "mvc-plane-json", required_argument, NULL, OPT_MVC_PLANE_JSON },
@@ -1573,6 +1583,7 @@ static int parse( int argc, char **argv, x264_param_t *param, cli_opt_t *opt )
     memset( &output_opt, 0, sizeof(cli_output_opt_t) );
     /* The Blu-ray 3D presets leave B pictures out; --mvc-inter-b adds them. */
     opt->mvc.prediction_mask = opt->mvc.bluray3d ? 3 : 7;
+    opt->mvc.bluray_compat = opt->mvc.empty_planes = 1;
     input_opt.bit_depth = 8;
     input_opt.input_range = input_opt.output_range = param->vui.b_fullrange = RANGE_AUTO;
     int output_csp = defaults.i_csp;
@@ -1691,6 +1702,9 @@ static int parse( int argc, char **argv, x264_param_t *param, cli_opt_t *opt )
                 b_mvc_option = 1;
                 break;
             }
+            case OPT_MVC_NO_BLURAY_COMPAT: b_mvc_option = 1; opt->mvc.bluray_compat = 0; break;
+            case OPT_MVC_SWAP_EYES: b_mvc_option = 1; opt->mvc.swap_eyes = 1; break;
+            case OPT_MVC_NO_EMPTY_PLANES: b_mvc_option = 1; opt->mvc.empty_planes = 0; break;
             case OPT_MVC_PLANE:
                 b_mvc_option = 1;
                 FAIL_IF_ERROR( opt->mvc.planes.count == X264_MVC_PLANES, "more than %d --mvc-plane options\n", X264_MVC_PLANES );

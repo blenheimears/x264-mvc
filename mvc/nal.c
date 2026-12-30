@@ -195,31 +195,34 @@ static int mvc_write_offsets( FILE *out, const x264_mvc_bluray_t *b, int frames 
 }
 int x264_mvc_bluray_finish( FILE *depout, x264_mvc_bluray_t *b )
 {
-    if( !b->frame_rate || !b->frames || b->frames >= b->gop ) return 0;
+    if( !b->frame_rate || !b->frames || b->frames >= b->named ) return 0;
     if( b->pos < 0 )
     {
         fprintf( stderr, "x264 MVC [warning]: output cannot seek, the last offset metadata names %d frames instead of %d\n",
-                 b->gop, b->frames );
+                 b->named, b->frames );
         return 0;
     }
     if( fseek( depout, 0, SEEK_END ) ) return -1;
-    int64_t end = ftell( depout ), old = b->pos + mvc_offsets_bytes( b->gop );
+    int64_t end = ftell( depout ), old = b->pos + mvc_offsets_bytes( b->named );
     size_t size = end - old;
     uint8_t *tail = end >= old ? malloc( size + 1 ) : NULL;
     int error = !tail || fseek( depout, old, SEEK_SET ) || fread( tail, 1, size, depout ) != size ||
                 fseek( depout, b->pos, SEEK_SET ) || mvc_write_offsets( depout, b, b->frames ) ||
                 mvc_write( depout, tail, size ) || fflush( depout ) ||
-                ftruncate( fileno( depout ), end - (mvc_offsets_bytes( b->gop ) - mvc_offsets_bytes( b->frames )) );
+                ftruncate( fileno( depout ), end - (mvc_offsets_bytes( b->named ) - mvc_offsets_bytes( b->frames )) );
     free( tail );
     return error ? -1 : 0;
 }
 static int mvc_start_offsets( FILE *out, x264_mvc_bluray_t *b )
 {
     if( x264_mvc_bluray_finish( out, b ) ) return -1; /* a forced keyframe came early */
-    b->pos = ftell( out );
+    /* A pipe or device cannot be corrected later, and standard output cannot be read back. */
+    b->pos = out != stdout && x264_is_regular_file( out ) ? ftell( out ) : -1;
     b->first += b->frames; /* in display order too, as a GOP is closed */
     b->frames = 0;
-    return mvc_write_offsets( out, b, b->gop );
+    int64_t left = b->total - b->first;
+    b->named = left > 0 && left < b->gop ? left : b->gop;
+    return mvc_write_offsets( out, b, b->named );
 }
 static int mvc_write_dep_param( FILE *out, const x264_nal_t *nal, int level_idc, unsigned mask )
 {
