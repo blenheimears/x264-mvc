@@ -21,6 +21,7 @@ typedef struct
     int valid;
     double bits, qscale, satd, ahead, available;
     double abr_cplx, abr_wanted;
+    double extra;               /* added to the dependent picture by the MVC writer */
 } x264_mvc_shared_pic_t;
 
 typedef struct
@@ -36,6 +37,7 @@ typedef struct
     int abr;                    /* one average bitrate for both views */
     double abr_cplx[2], abr_wanted[2], abr_bits[2], abr_rate[2];
     double reserve;             /* the dependent picture may exceed its plan by this much */
+    double extra;               /* what the MVC writer adds to the current pair */
 } x264_mvc_shared_state_t;
 
 typedef struct x264_mvc_shared_rc_t
@@ -70,7 +72,7 @@ static inline double x264_mvc_shared_weight( const x264_mvc_shared_state_t *s, i
 static inline double x264_mvc_shared_available( const x264_mvc_shared_state_t *s, int v )
 {
     double part = s->fill * x264_mvc_shared_weight( s, v );
-    double left = s->fill - (v ? s->base_bits : s->reserve);
+    double left = s->fill - (v ? s->base_bits : s->reserve) - s->extra;
     part = (part < left ? part : left) - 512; /* MVC NAL headers */
     return part > 0 ? part : 0;
 }
@@ -95,7 +97,7 @@ static inline void x264_mvc_shared_settle( x264_mvc_shared_state_t *s, int v, co
     s->satd[0] = s->satd[0] * decay + s->pair_satd;
     s->cplx[1] = s->cplx[1] * decay + bits * qscale * qscale;
     s->satd[1] = s->satd[1] * decay + satd;
-    s->fill -= s->base_bits + bits;
+    s->fill -= s->base_bits + bits + p->extra;
     s->base_bits = 0;
     if( s->fill < 0 )
         s->fill = 0; /* reported by the buffer check of the CLI */

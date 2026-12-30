@@ -144,28 +144,48 @@ static int mvc_write_prefix( FILE *out, uint8_t ref_idc_bits, int idr, int inter
     hdr[1] = ext >> 16; hdr[2] = ext >> 8; hdr[3] = ext;
     return mvc_start( out ) || mvc_write( out, hdr, 4 );
 }
-/* Offset metadata (Annex A.3.6): how far graphics are shifted for each frame. One
- * sequence with offset zero, which is direction 1, value 0. The muxer fills in the
- * PTS. An MVC scalable nesting message for all views carries the user data. */
+/* Offset metadata (Annex A.3.6): how far graphics are shifted for each frame. All
+ * 32 sequences (3D planes) the format allows, each with offset zero, which is
+ * direction 1, value 0: a tool can then set depths in place, without moving any
+ * other data. The muxer fills in the PTS. An MVC scalable nesting message for all
+ * views carries the user data. */
+#define MVC_OFFSET_SEQUENCES 32
+#define MVC_MAX_OFFSET_FRAMES 127
+static int mvc_offsets_user( int frames ) { return 30 + MVC_OFFSET_SEQUENCES * frames; }
+/* The nested message with its header: type, size (7.3.2.3.1), payload. */
+static int mvc_offsets_nest( int frames ) { int u = mvc_offsets_user( frames ); return 1 + 1 + u/255 + 1 + u; }
+/* The whole NAL unit with its start code. */
+static int mvc_offsets_bytes( int frames ) { int n = mvc_offsets_nest( frames ); return 4 + 1 + 1 + n/255 + 1 + n + 1; }
+int x264_mvc_bluray_key_bytes( int gop )
+{
+    return 31 /* nested buffering period */ + mvc_offsets_bytes( gop );
+}
+static int mvc_put_sei_size( uint8_t *p, int size )
+{
+    int n = 0;
+    for( ; size >= 255; size -= 255 ) p[n++] = 255;
+    p[n++] = size;
+    return n;
+}
 static int mvc_write_offsets( FILE *out, const x264_mvc_bluray_t *b, int frames )
 {
     static const uint8_t guid[20] = { 0x17,0xee,0x8c,0x60,0xf8,0x4d,0x11,0xd9,0x8c,0xd6,
                                       0x08,0x00,0x20,0x0c,0x9a,0x66,'O','F','M','D' };
-    uint8_t m[40 + 255 + 8]; /* a GOP has at most 120 frames */
-    int user = 30 + frames, n = 0;
-    if( frames < 1 || user >= 252 ) return -1;
+    uint8_t m[80 + MVC_OFFSET_SEQUENCES * MVC_MAX_OFFSET_FRAMES];
+    int n = 0;
+    if( frames < 1 || frames > MVC_MAX_OFFSET_FRAMES ) return -1;
     m[n++] = 0; m[n++] = 0; m[n++] = 0; m[n++] = 1;
     m[n++] = 6;
-    m[n++] = 37; m[n++] = user + 3; /* MVC scalable nesting */
+    m[n++] = 37; n += mvc_put_sei_size( m + n, mvc_offsets_nest( frames ) ); /* MVC scalable nesting */
     m[n++] = 0x40;                  /* all view components of the access unit */
-    m[n++] = 5; m[n++] = user;      /* user data unregistered */
+    m[n++] = 5; n += mvc_put_sei_size( m + n, mvc_offsets_user( frames ) ); /* user data unregistered */
     memcpy( m + n, guid, 20 ); n += 20;
     m[n++] = 0x80 | b->frame_rate;
     m[n++] = 0; m[n++] = 0x80; m[n++] = 1; m[n++] = 0x80; m[n++] = 1; /* PTS */
-    m[n++] = 0x80 | 1;              /* number of offset sequences */
+    m[n++] = 0x80 | MVC_OFFSET_SEQUENCES; /* number of offset sequences */
     m[n++] = frames;
     m[n++] = 0x80; m[n++] = 0;
-    memset( m + n, 0x80, frames ); n += frames;
+    memset( m + n, 0x80, MVC_OFFSET_SEQUENCES * frames ); n += MVC_OFFSET_SEQUENCES * frames;
     m[n++] = 0x80;
     return mvc_write( out, m, n );
 }
@@ -179,13 +199,13 @@ int x264_mvc_bluray_finish( FILE *depout, x264_mvc_bluray_t *b )
         return 0;
     }
     if( fseek( depout, 0, SEEK_END ) ) return -1;
-    int64_t end = ftell( depout ), old = b->pos + 41 + b->gop;
+    int64_t end = ftell( depout ), old = b->pos + mvc_offsets_bytes( b->gop );
     size_t size = end - old;
     uint8_t *tail = end >= old ? malloc( size + 1 ) : NULL;
     int error = !tail || fseek( depout, old, SEEK_SET ) || fread( tail, 1, size, depout ) != size ||
                 fseek( depout, b->pos, SEEK_SET ) || mvc_write_offsets( depout, b, b->frames ) ||
                 mvc_write( depout, tail, size ) || fflush( depout ) ||
-                ftruncate( fileno( depout ), end - (b->gop - b->frames) );
+                ftruncate( fileno( depout ), end - (mvc_offsets_bytes( b->gop ) - mvc_offsets_bytes( b->frames )) );
     free( tail );
     return error ? -1 : 0;
 }

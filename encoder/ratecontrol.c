@@ -186,6 +186,8 @@ static float rate_estimate_qscale( x264_t *h );
 static int update_vbv( x264_t *h, int bits );
 static void update_vbv_plan( x264_t *h, int overhead );
 static void mvc_shared_limits( x264_t *h );
+/* MVC: bits the writer adds to the current picture pair, all in the dependent view. */
+static inline int mvc_extra_bits( x264_t *h ) { return h->fenc->b_keyframe ? h->param.mvc_key_bits : 0; }
 static float predict_size( predictor_t *p, float q, float var );
 static void update_predictor( predictor_t *p, float q, float var, float bits );
 
@@ -1462,6 +1464,8 @@ void x264_ratecontrol_start( x264_t *h, int i_force_qp, int overhead )
     x264_zone_t *zone = get_zone( h, h->fenc->i_frame );
     float q;
     x264_mvc_shared_state_t *shared = h->param.mvc_shared_rc ? x264_mvc_shared_begin( h->param.mvc_shared_rc, h->param.mvc_view_index ) : NULL;
+    if( shared )
+        shared->extra = mvc_extra_bits( h );
 
     x264_emms();
 
@@ -1579,7 +1583,7 @@ void x264_ratecontrol_start( x264_t *h, int i_force_qp, int overhead )
     {
         /* The base view of the next picture is waiting for this. */
         x264_mvc_shared_pic_t plan = { 1, rc->frame_size_planned + overhead, qp2qscale( rc->qpm ), rc->last_satd, shared->ahead[1],
-                                       shared->vbv ? x264_mvc_shared_available( shared, 1 ) : 0, shared->abr_cplx[1], shared->abr_wanted[1] };
+                                       shared->vbv ? x264_mvc_shared_available( shared, 1 ) : 0, shared->abr_cplx[1], shared->abr_wanted[1], shared->extra };
         x264_mvc_shared_publish( h->param.mvc_shared_rc, &plan );
     }
 }
@@ -2047,7 +2051,7 @@ int x264_ratecontrol_end( x264_t *h, int bits, int *filler )
         x264_mvc_shared_rc_t *shared = h->param.mvc_shared_rc;
         int v = h->param.mvc_view_index;
         x264_mvc_shared_pic_t done = { 1, bits + *filler * 8., qp2qscale( h->fdec->f_qp_avg_aq ), rc->last_satd, shared->view[v].ahead[v], 0,
-                                       rc->b_abr ? rc->cplxr_sum : shared->s.abr_cplx[v], rc->b_abr ? rc->wanted_bits_window : shared->s.abr_wanted[v] };
+                                       rc->b_abr ? rc->cplxr_sum : shared->s.abr_cplx[v], rc->b_abr ? rc->wanted_bits_window : shared->s.abr_wanted[v], shared->view[v].extra };
         shared->done[v] = done;
     }
     return 0;
@@ -2211,6 +2215,8 @@ static int update_vbv( x264_t *h, int bits )
     if( !rcc->b_vbv )
         return filler;
 
+    if( h->param.mvc_view_index )
+        bits += mvc_extra_bits( h );
     uint64_t buffer_diff = (uint64_t)bits * h->sps->vui.i_time_scale;
     rct->buffer_fill_final -= buffer_diff;
     rct->buffer_fill_final_min -= buffer_diff;
@@ -2297,6 +2303,8 @@ static void update_vbv_plan( x264_t *h, int overhead )
             rcc->buffer_fill = X264_MIN( rcc->buffer_fill, rcc->buffer_size );
         }
     }
+    if( h->param.mvc_view_index )
+        rcc->buffer_fill -= mvc_extra_bits( h );
     if( h->param.mvc_shared_rc && h->param.mvc_shared_rc->s.vbv )
         rcc->buffer_fill = X264_MIN( rcc->buffer_fill, x264_mvc_shared_available( &h->param.mvc_shared_rc->view[h->param.mvc_view_index], h->param.mvc_view_index ) );
     rcc->buffer_fill = X264_MIN( rcc->buffer_fill, rcc->buffer_size );

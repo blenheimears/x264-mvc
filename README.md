@@ -138,7 +138,7 @@ For additional encoder options, run `x264 --fullhelp`. The normal 2D x264 option
 | Peak of both views together | 40000 kb/s | 60000 kb/s |
 | Buffer of both views together | 20000 kbit | 20000 kbit |
 | Deblocking filter | on | off while the peak is above 48000 kb/s, as the format requires |
-| The same in both | level 4.1, 6 slices per view, 3 B pictures, 3 references per view, a keyframe every second, offset metadata, no view above 40000 kb/s, no inter-view prediction of B pictures | |
+| The same in both | level 4.1, 6 slices per view, 3 B pictures, 3 references per view, a keyframe every second, offset metadata with all 32 3D planes (empty, ready for depths), no view above 40000 kb/s, no inter-view prediction of B pictures | |
 
 ```sh
 x264 --mvc-bluray3d --mvc-layout tb --preset slower --crf 18 --fps 24000/1001 \

@@ -53,6 +53,19 @@ with tempfile.TemporaryDirectory(prefix='x264-mvc-bd3d-') as work:
     assert all(n[3] == 41 for n in units if n[0] & 31 in (7, 15)), 'level 4.1'
     assert b'peak 40000 kb/s, buffer 20000 kbit for both views together' in log
 
+    # Offset metadata: 32 empty sequences that cover every picture, also of the short last GOP.
+    lengths = []
+    for n in units:
+        k = n.find(b'OFMD')
+        if n[0] & 31 != 6 or k < 0:
+            continue
+        count, pictures = n[k+10] & 127, n[k+11] & 127
+        assert count == 32 and n[k+14:] == b'\x80'*(32*pictures + 1), 'offset metadata'
+        nest = n.index(0x40, 2)
+        assert sum(n[2:nest]) == len(n) - nest - 1, 'size of the nesting message'
+        lengths.append(pictures)
+    assert lengths == [24, 24, 12], lengths
+
     # Explicit options win, in any order.
     for args in (['--slices', '4', '--mvc-bluray3d'], ['--mvc-bluray3d', '--slices', '4']):
         invoke(*args, *common, '-o', out, src)

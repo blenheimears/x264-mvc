@@ -315,7 +315,7 @@ static int mvc_pair_feed( mvc_pair_state_t *s, x264_picture_t *input )
     {
         /* Count what the MVC structure adds too: 3 bytes per slice, prefix NAL or nested messages. */
         size_t bytes[2] = { (size_t)base_job->base_size + (s->bluray.frame_rate ? 0 : 8), (size_t)size + 3 * (size_t)dep_count +
-                            (s->bluray.frame_rate ? 24 + (dep_meta.b_keyframe ? 72 + s->bluray.gop : 0) : 0) };
+                            (s->bluray.frame_rate ? 24 + (dep_meta.b_keyframe ? x264_mvc_bluray_key_bytes( s->bluray.gop ) : 0) : 0) };
         if( s->view_vbv )
         {
             mvc_account( s, &s->view_hrd[0], "base view", bytes[0] );
@@ -700,6 +700,15 @@ int x264_mvc_cli_encode( const x264_param_t *param, const x264_mvc_cli_opts_t *o
     if( x264_pthread_mutex_init( &shared.mutex, NULL ) ) goto done;
     if( x264_pthread_cond_init( &shared.cond, NULL ) ) { x264_pthread_mutex_destroy( &shared.mutex ); goto done; }
     shared_ready = 1;
+    if( opt->bluray3d )
+    {
+        pair.bluray.frame_rate = mvc_disc_rate( &settings );
+        pair.bluray.gop = MVC_MIN( settings.i_keyint_max, 120 );
+        if( !pair.bluray.frame_rate )
+            fprintf( stderr, "x264 MVC [warning]: no disc frame rate code, so no offset metadata\n" );
+        else
+            settings.mvc_key_bits = 8 * x264_mvc_bluray_key_bytes( pair.bluray.gop );
+    }
     if( mvc_open( &base, &settings, opt->prediction_mask, 0, &view_opt, w, h, base_threads, base_stats, target_base, &plan,
                   shared.s.vbv || shared.s.abr ? &shared : NULL ) ||
         mvc_open( &dependent, &settings, opt->prediction_mask, 1, &view_opt, w, h, dep_threads, dep_stats, target_dep, &plan,
@@ -720,13 +729,6 @@ int x264_mvc_cli_encode( const x264_param_t *param, const x264_mvc_cli_opts_t *o
     pair.mask = opt->prediction_mask;
     pair.stats_only = stats_only;
     pair.trace = trace;
-    if( opt->bluray3d )
-    {
-        pair.bluray.frame_rate = mvc_disc_rate( &settings );
-        pair.bluray.gop = MVC_MIN( settings.i_keyint_max, 120 );
-        if( !pair.bluray.frame_rate )
-            fprintf( stderr, "x264 MVC [warning]: no disc frame rate code, so no offset metadata\n" );
-    }
     if(combined_hrd) { pair.hrd=aggregate; pair.combined_hrd=1; }
     if( !stats_only && base.param.rc.i_vbv_max_bitrate > 0 && base.param.rc.i_vbv_buffer_size > 0 )
     {

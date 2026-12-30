@@ -14,6 +14,8 @@ typedef struct
     int frames;      /* frames written of the current GOP */
     int64_t pos;     /* where its message starts, -1 if the output cannot seek */
 } x264_mvc_bluray_t;
+/* Bytes the writer adds to the dependent view at the start of a GOP. */
+int x264_mvc_bluray_key_bytes( int gop );
 int x264_mvc_write_au( FILE *out, FILE *depout, const x264_nal_t *base, int base_count,
                        const x264_nal_t *dep, int dep_count, int level_idc, unsigned mask,
                        x264_mvc_bluray_t *bluray );
