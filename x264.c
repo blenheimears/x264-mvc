@@ -989,7 +989,7 @@ static void help( x264_param_t *defaults, int longhelp )
     H0( "      --mvc                      Enable two-view MVC Annex-B encoding\n" );
     H0( "      --mvc-bluray3d             Preset for Blu-ray 3D discs read at 48 Mb/s: level 4.1, 6 slices per view,\n"
         "                                 one keyframe per second, video peak of both views 40000 kb/s,\n"
-        "                                 --preset slower --crf 18\n" );
+        "                                 --preset slower --crf 14\n" );
     H0( "      --mvc-bluray3d-max         The same with the most the format allows: video peak 60000 kb/s, for 64 Mb/s\n"
         "                                 with sound; deblocking is off while the peak is above 48000, as required.\n"
         "                                 Any option given explicitly overrides either preset.\n" );
@@ -1567,7 +1567,7 @@ static int parse( int argc, char **argv, x264_param_t *param, cli_opt_t *opt )
     {
         /* A preset like the others: every option given explicitly overrides it. */
         opt->mvc.enabled = 1;
-        param->rc.f_rf_constant = 18;
+        param->rc.f_rf_constant = 14;
         param->b_bluray_compat = 1;
         param->b_aud = 1;
         param->b_pic_struct = 1;

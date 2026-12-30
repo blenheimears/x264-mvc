@@ -163,7 +163,7 @@ For additional encoder options, run `x264 --fullhelp`. The normal 2D x264 option
 | The same in both | level 4.1, 6 slices per view, 3 B pictures, 3 references per view, a keyframe every second, offset metadata with all 32 3D planes (empty unless you [set depths](#3d-planes-subtitles-in-depth)), no view above 40000 kb/s | |
 
 ```sh
-x264 --mvc-bluray3d --mvc-layout tb --preset slower --crf 18 --fps 24000/1001 \
+x264 --mvc-bluray3d --mvc-layout tb --fps 24000/1001 \
   -o movie.mvc top-bottom.y4m
 ```
 
@@ -177,7 +177,7 @@ x264 --mvc --bluray-compat --aud --pic-struct \
   --vbv-maxrate 40000 --vbv-bufsize 20000 \
   --mvc-dependent-vbv-maxrate 40000 --mvc-dependent-vbv-bufsize 20000 \
   --mvc-combined-vbv-maxrate 40000 --mvc-combined-vbv-bufsize 20000 \
-  --fps 24000/1001 --mvc-layout tb --preset slower --crf 18 -o movie.mvc top-bottom.y4m
+  --fps 24000/1001 --mvc-layout tb --preset slower --crf 14 -o movie.mvc top-bottom.y4m
 ```
 
 and `--mvc-bluray3d-max` is:
@@ -188,7 +188,7 @@ x264 --mvc --bluray-compat --aud --pic-struct \
   --vbv-maxrate 40000 --vbv-bufsize 20000 \
   --mvc-dependent-vbv-maxrate 40000 --mvc-dependent-vbv-bufsize 20000 \
   --mvc-combined-vbv-maxrate 60000 --mvc-combined-vbv-bufsize 20000 \
-  --fps 24000/1001 --mvc-layout tb --preset slower --crf 18 -o movie.mvc top-bottom.y4m
+  --fps 24000/1001 --mvc-layout tb --preset slower --crf 14 -o movie.mvc top-bottom.y4m
 ```
 
 Only the frame rate, the layout and the files are not part of a preset.
@@ -196,7 +196,7 @@ Only the frame rate, the layout and the files are not part of a preset.
 | Option | Why |
 | --- | --- |
 | `--level 4.1`, `--slices 6` | Required by the format |
-| `--preset slower`, `--crf 18` | Speed and quality, see below |
+| `--preset slower`, `--crf 14` | Speed and quality, see below |
 | `--bframes 3`, `--ref 3` | The most it allows: both views together may keep 6 pictures |
 | `--keyint 24` | One second, the longest it allows: 60 at 59.94 fps, 50 at 50 |
 | `--weightp 1` | The strongest weighted prediction of x264's Blu-ray mode. With `--preset ultrafast` it stays 0 |
@@ -214,16 +214,16 @@ Only the frame rate, the layout and the files are not part of a preset.
 | `--preset` | **How hard the encoder works.** Slower gives a smaller file at about the same quality, or a better picture at the same bitrate |
 | Peak and buffer | **The ceiling** a player can read. It only cuts in where a scene would need more |
 
-The presets use `--preset slower --crf 18` instead of x264's `medium` and 23: a disc has room for more than 23 uses, and a film is encoded once. What more bits give, on four seconds of a 1080p animated film with `--mvc-bluray3d`:
+The presets use `--preset slower --crf 14` instead of x264's `medium` and 23: a disc has room for more than 23 uses, and a film is encoded once. What more bits give, on four seconds of a 1080p animated film with `--mvc-bluray3d`:
 
-| `--crf` | Both views, average | SSIM of the base view |
+| `--crf` | Both views, average | SSIM of the first view |
 | --- | --- | --- |
-| 23 | 6.0 Mb/s | 17.9 dB |
-| 18 | 12.0 Mb/s | 19.6 dB |
-| 16 | 16.3 Mb/s | 20.4 dB |
-| 14 | 22.6 Mb/s | 21.2 dB |
-| 12 | 31.9 Mb/s | 22.0 dB |
-| 10 | at the limit | 22.6 dB |
+| 23 | 5.2 Mb/s | 18.2 dB |
+| 18 | 10.7 Mb/s | 20.0 dB |
+| 16 | 14.8 Mb/s | 20.7 dB |
+| **14** | **20.9 Mb/s** | **21.5 dB** |
+| 12 | 30.1 Mb/s | 22.3 dB |
+| 10 | 40 Mb/s, at the limit | 23.2 dB |
 
 Other films need more or less for the same quality. To fill a disc instead, give an average with `--mvc-combined-bitrate` and two passes.
 
