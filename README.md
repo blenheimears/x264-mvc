@@ -191,11 +191,12 @@ x264 --mvc --mvc-no-inter-b --bluray-compat --aud --pic-struct \
   --fps 24000/1001 --mvc-layout tb --preset slower --crf 18 -o movie.mvc top-bottom.y4m
 ```
 
-The last line of each is yours: input, layout, frame rate, speed and quality are not part of a preset.
+Only the frame rate, the layout and the files are not part of a preset.
 
 | Option | Why |
 | --- | --- |
 | `--level 4.1`, `--slices 6` | Required by the format |
+| `--preset slower`, `--crf 18` | Speed and quality, see below |
 | `--bframes 3`, `--ref 3` | The most it allows: both views together may keep 6 pictures |
 | `--keyint 24` | One second, the longest it allows: 60 at 59.94 fps, 50 at 50 |
 | `--weightp 1` | The strongest weighted prediction of x264's Blu-ray mode. With `--preset ultrafast` it stays 0 |
@@ -206,7 +207,26 @@ The last line of each is yours: input, layout, frame rate, speed and quality are
 | `--vbv-maxrate`, `--mvc-dependent-vbv-maxrate` and their `-bufsize` | The most one view may take of that |
 | `--no-deblock` | Required above 48000 kb/s |
 
-The presets leave quality to `--preset` and `--crf` (or `--mvc-combined-bitrate`), as x264 does. Without them you get x264's defaults, `medium` and 23; for a disc use `--preset slower --crf 18` or a lower CRF. The limits only cut in where a scene would exceed them.
+#### Quality, speed and limits
+
+| Setting | What it decides |
+| --- | --- |
+| `--crf` | **How good the picture is.** Lower is better and larger. Each scene gets the bits it needs for that quality |
+| `--preset` | **How hard the encoder works.** Slower gives a smaller file at about the same quality, or a better picture at the same bitrate |
+| Peak and buffer | **The ceiling** a player can read. It only cuts in where a scene would need more |
+
+The presets use `--preset slower --crf 18` instead of x264's `medium` and 23: a disc has room for more than 23 uses, and a film is encoded once. What more bits give, on four seconds of a 1080p animated film with `--mvc-bluray3d`:
+
+| `--crf` | Both views, average | SSIM of the base view |
+| --- | --- | --- |
+| 23 | 6.0 Mb/s | 17.9 dB |
+| 18 | 12.0 Mb/s | 19.6 dB |
+| 16 | 16.3 Mb/s | 20.4 dB |
+| 14 | 22.6 Mb/s | 21.2 dB |
+| 12 | 31.9 Mb/s | 22.0 dB |
+| 10 | at the limit | 22.6 dB |
+
+Other films need more or less for the same quality. To fill a disc instead, give an average with `--mvc-combined-bitrate` and two passes.
 
 Every option given explicitly overrides a preset, with a warning when the result leaves the format. Without a preset nothing is limited. The values follow the public [BDA white paper 2.B, July 2011](https://web.archive.org/web/2012/http://www.blu-raydisc.com/assets/Downloadablefile/BD-ROM-AV-WhitePaper_110712.pdf), chapter 6 and Annex A. It has three picture formats in 3D: 1920x1080 at 23.976, 1280x720 at 59.94 and 1280x720 at 50.
 

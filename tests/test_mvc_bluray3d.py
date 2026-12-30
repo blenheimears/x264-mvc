@@ -146,6 +146,14 @@ with tempfile.TemporaryDirectory(prefix='x264-mvc-bd3d-') as work:
         invoke(preset, *common, '--crf', '30', '-o', a, src)
         invoke(*hand, *extra, *common, '--crf', '30', '-o', b, src)
         assert a.read_bytes() == b.read_bytes(), f'{preset} is more than its options'
+    # Speed and quality are part of a preset too, and the user's own win in any order.
+    layout, a, b = ['--mvc-layout', 'tb'], d/'preset.mvc', d/'hand.mvc'
+    invoke('--mvc-bluray3d', *layout, '-o', a, src)
+    invoke(*hand, '--mvc-combined-vbv-maxrate', '40000', *layout, '--preset', 'slower', '--crf', '18', '-o', b, src)
+    assert a.read_bytes() == b.read_bytes(), 'speed and quality of the preset'
+    invoke('--mvc-bluray3d', *common, '--crf', '30', '-o', a, src)
+    invoke(*common, '--crf', '30', '--mvc-bluray3d', '-o', b, src)
+    assert a.read_bytes() == b.read_bytes(), 'order of the options'
     invoke('--mvc-bluray3d', '--mvc-no-bluray-compat', '--mvc-no-empty-planes', *common, '-o', out, src)
     assert planes(out)[0] == [] and 14 in [n[0] & 31 for n in nals(out)], 'parts of a preset turned off'
 
