@@ -1588,7 +1588,7 @@ static int parse( int argc, char **argv, x264_param_t *param, cli_opt_t *opt )
     memset( &input_opt, 0, sizeof(cli_input_opt_t) );
     memset( &output_opt, 0, sizeof(cli_output_opt_t) );
     /* The Blu-ray 3D presets leave B pictures out; --mvc-inter-b adds them. */
-    opt->mvc.prediction_mask = opt->mvc.bluray3d ? 3 : 7;
+    opt->mvc.prediction_mask = 7;
     opt->mvc.bluray_compat = opt->mvc.empty_planes = 1;
     input_opt.bit_depth = 8;
     input_opt.input_range = input_opt.output_range = param->vui.b_fullrange = RANGE_AUTO;

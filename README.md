@@ -160,7 +160,7 @@ For additional encoder options, run `x264 --fullhelp`. The normal 2D x264 option
 | Peak of both views together | 40000 kb/s | 60000 kb/s |
 | Buffer of both views together | 20000 kbit | 20000 kbit |
 | Deblocking filter | on | off while the peak is above 48000 kb/s, as the format requires |
-| The same in both | level 4.1, 6 slices per view, 3 B pictures, 3 references per view, a keyframe every second, offset metadata with all 32 3D planes (empty unless you [set depths](#3d-planes-subtitles-in-depth)), no view above 40000 kb/s, no inter-view prediction of B pictures | |
+| The same in both | level 4.1, 6 slices per view, 3 B pictures, 3 references per view, a keyframe every second, offset metadata with all 32 3D planes (empty unless you [set depths](#3d-planes-subtitles-in-depth)), no view above 40000 kb/s | |
 
 ```sh
 x264 --mvc-bluray3d --mvc-layout tb --preset slower --crf 18 --fps 24000/1001 \
@@ -172,7 +172,7 @@ x264 --mvc-bluray3d --mvc-layout tb --preset slower --crf 18 --fps 24000/1001 \
 They are presets, nothing more: each writes exactly the same stream as its options by hand. At 23.976 fps, `--mvc-bluray3d` is:
 
 ```sh
-x264 --mvc --mvc-no-inter-b --bluray-compat --aud --pic-struct \
+x264 --mvc --bluray-compat --aud --pic-struct \
   --level 4.1 --slices 6 --bframes 3 --ref 3 --weightp 1 --sar 1:1 --keyint 24 \
   --vbv-maxrate 40000 --vbv-bufsize 20000 \
   --mvc-dependent-vbv-maxrate 40000 --mvc-dependent-vbv-bufsize 20000 \
@@ -183,7 +183,7 @@ x264 --mvc --mvc-no-inter-b --bluray-compat --aud --pic-struct \
 and `--mvc-bluray3d-max` is:
 
 ```sh
-x264 --mvc --mvc-no-inter-b --bluray-compat --aud --pic-struct \
+x264 --mvc --bluray-compat --aud --pic-struct \
   --level 4.1 --slices 6 --bframes 3 --ref 3 --weightp 1 --sar 1:1 --keyint 24 --no-deblock \
   --vbv-maxrate 40000 --vbv-bufsize 20000 \
   --mvc-dependent-vbv-maxrate 40000 --mvc-dependent-vbv-bufsize 20000 \
@@ -200,7 +200,6 @@ Only the frame rate, the layout and the files are not part of a preset.
 | `--bframes 3`, `--ref 3` | The most it allows: both views together may keep 6 pictures |
 | `--keyint 24` | One second, the longest it allows: 60 at 59.94 fps, 50 at 50 |
 | `--weightp 1` | The strongest weighted prediction of x264's Blu-ray mode. With `--preset ultrafast` it stays 0 |
-| `--mvc-no-inter-b` | B pictures of the second view are not predicted from the first view |
 | `--aud`, `--pic-struct`, `--sar 1:1` | Markers a disc player expects, and square pixels |
 | `--bluray-compat` | x264's own Blu-ray mode. In MVC it also tells when a setting is outside the 3D format, and makes a stream that breaks its buffer an error |
 | `--mvc-combined-vbv-maxrate`, `-bufsize` | Peak and buffer of both views together |
