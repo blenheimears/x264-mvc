@@ -94,7 +94,7 @@ x264 --mvc --mvc-no-inter --mvc-inter-p \
 | `--mvc-serial` | Code the views in turn instead of at the same time (diagnostics) |
 | `--mvc-pipeline-depth` | Accepted for compatibility, has no effect |
 
-All inter-view prediction is **enabled by default** (the Blu-ray 3D presets leave B pictures out), and flags are processed
+All inter-view prediction is **enabled by default**, and flags are processed
 in their command-line order. The plain x264 `--frames` flag counts stereo
 **pairs** in MVC mode; `--fps` specifies the output rate of stereo pairs.
 Alternating-eye input halves the detected per-frame rate unless `--fps`
