@@ -185,14 +185,14 @@ static void slice_header_init( x264_t *h, x264_slice_header_t *sh,
             int pred_frame_num = i_frame;
             for( int i = 0; i < h->i_ref[list]; i++ )
             {
-                /* Annex H reference-list modification code 4 selects the
-                 * base view by view-index delta. Never treat it as a short-
-                 * term temporal picture with the base frame_num: that would
-                 * silently select the wrong dependent-eye reference. */
+                /* Annex H selects the base view by a view-index delta. The
+                 * prediction starts at -1 (H.8.2.2.3), so index 0 is reached
+                 * by ADDING one: code 5. Code 4 subtracts and lands on an
+                 * invalid index when there is a single inter-view reference. */
                 if( h->param.b_mvc_inter_view &&
                     h->fref[list][i] == h->mvc_inter_ref )
                 {
-                    sh->ref_pic_list_order[list][i].idc = 4;
+                    sh->ref_pic_list_order[list][i].idc = 5;
                     sh->ref_pic_list_order[list][i].arg = 0;
                     continue;
                 }
@@ -2382,6 +2382,7 @@ static inline void reference_build_list( x264_t *h, int i_poc )
 
     reference_check_reorder( h );
 
+    int mvc_temporal_refs = h->i_ref[0];
     h->i_ref[1] = X264_MIN( h->i_ref[1], h->frames.i_max_ref1 );
     h->i_ref[0] = X264_MIN( h->i_ref[0], h->frames.i_max_ref0 );
     h->i_ref[0] = X264_MIN( h->i_ref[0], h->param.i_frame_reference ); // if reconfig() has lowered the limit
@@ -2405,6 +2406,11 @@ static inline void reference_build_list( x264_t *h, int i_poc )
     {
         h->mvc_inter_ref->i_poc = i_poc;
         h->mvc_inter_ref->i_frame_num = h->i_frame_num;
+        /* The decoder appends the inter-view reference after ALL temporal
+         * references. If some of those are unused here, its default index
+         * differs from ours, so the order must be signalled explicitly. */
+        if( h->i_ref[0] != mvc_temporal_refs )
+            h->b_ref_reorder[0] = 1;
         h->fref[0][h->i_ref[0]++] = h->mvc_inter_ref;
         if( h->sh.i_type == SLICE_TYPE_B )
         {
@@ -4756,13 +4762,27 @@ static int mvc_reference_select( x264_t *h )
         x264_free( node );
         return -1;
     }
+    /* x264_frame_copy_picture stops at the display size. The lines and columns
+     * beyond it are part of the decoder's reference and must match exactly. */
+    if( node->pic.img.i_plane == 2 )
+        for( int p = 0; p < 2; p++ )
+            for( int y = 0; y < 16*h->mb.i_mb_height >> p; y++ )
+                memcpy( ref->plane[p] + (intptr_t)y * ref->i_stride[p],
+                        node->pic.img.plane[p] + (intptr_t)y * node->pic.img.i_stride[p], 16*h->mb.i_mb_width );
     ref->i_pts = node->pic.i_pts;
     ref->i_frame = (int)ref->i_pts;
     ref->i_lines_completed = INT_MAX;
     ref->b_kept_as_ref = 1;
     ref->i_type = X264_TYPE_P;
+    /* Border expansion depends on the slice bounds of the calling thread. This
+     * is a whole picture; stale bounds would pad the bottom from the wrong line. */
+    int slice_start = h->i_threadslice_start, slice_end = h->i_threadslice_end;
+    h->i_threadslice_start = 0;
+    h->i_threadslice_end = h->mb.i_mb_height;
     for( int y = 0; y < h->mb.i_mb_height; y++ )
         x264_frame_expand_border( h, ref, y );
+    h->i_threadslice_start = slice_start;
+    h->i_threadslice_end = slice_end;
     if( h->param.analyse.i_subpel_refine )
         for( int y = 0; y < h->mb.i_mb_height; y++ )
         {
@@ -4788,16 +4808,17 @@ int x264_encoder_mvc_reference( x264_t *h, x264_picture_t *picture )
     x264_mvc_ref_node_t *node = x264_malloc( sizeof(*node) );
     if( !node ) return -1;
     memset( node, 0, sizeof(*node) );
-    if( x264_picture_alloc( &node->pic, picture->img.i_csp,
-                            root->param.i_width, root->param.i_height ) )
+    /* The picture holds all coded macroblocks, not just the cropped area. */
+    int coded_width = 16 * root->mb.i_mb_width, coded_height = 16 * root->mb.i_mb_height;
+    if( x264_picture_alloc( &node->pic, picture->img.i_csp, coded_width, coded_height ) )
     {
         x264_free( node );
         return -1;
     }
     for( int i = 0; i < picture->img.i_plane; i++ )
     {
-        int width = root->param.i_width / (i && picture->img.i_plane == 3 ? 2 : 1);
-        int height = root->param.i_height / (i ? 2 : 1);
+        int width = coded_width / (i && picture->img.i_plane == 3 ? 2 : 1);
+        int height = coded_height / (i ? 2 : 1);
         for( int y = 0; y < height; y++ )
             memcpy( node->pic.img.plane[i] + (size_t)y * node->pic.img.i_stride[i],
                     picture->img.plane[i] + (size_t)y * picture->img.i_stride[i], width );

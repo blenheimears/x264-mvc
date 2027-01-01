@@ -87,6 +87,12 @@ x264 --mvc --mvc-no-inter --mvc-inter-p \
 | `--mvc-inter-i`, `--mvc-no-inter-i` | Enable/disable inter-view prediction for dependent I/IDR |
 | `--mvc-inter-p`, `--mvc-no-inter-p` | Enable/disable prediction for dependent P |
 | `--mvc-inter-b`, `--mvc-no-inter-b` | Enable/disable prediction for dependent B |
+| `--mvc-bluray3d`, `--mvc-bluray3d-max` | Presets for Blu-ray 3D, see [README.md](README.md) |
+| `--mvc-combined-bitrate KBPS` | Average bitrate for both views together |
+| `--mvc-combined-vbv-maxrate KBPS`, `--mvc-combined-vbv-bufsize KBIT` | Peak and buffer for both views together |
+| `--mvc-split auto\|even\|1-99` | How the views share them (default `auto`: by need) |
+| `--mvc-serial` | Code the views in turn instead of at the same time (diagnostics) |
+| `--mvc-pipeline-depth` | Accepted for compatibility, has no effect |
 
 All inter-view prediction is **enabled by default**, and flags are processed
 in their command-line order. The plain x264 `--frames` flag counts stereo
@@ -108,12 +114,26 @@ is explicitly supplied. Standard `--seek` counts pairs when MVC is active.
   ready for the dependent encoder, potentially lowering overall throughput.
 * `--qpfile`, pulldown, timecode output, VFR, and interlaced encoding are not
   supported in MVC mode. Ordinary 2D modes keep stock support. MVC two-pass
-  mode is not yet implemented safely; independent eye stats would be needed.
+  mode keeps separate statistics for each eye.
 * A dependent view I/IDR that uses inter-view prediction is coded as an MVC
-  P-slice, referencing the already reconstructed base picture. Consumer
-  hardware acceptance of that mode remains **unverified**.
+  P-slice, referencing the already reconstructed base picture. Discs with it
+  play on a PlayStation 3; other players may differ.
 * Do not interpret byte-for-byte matching on the included 2D regression
   vectors as exhaustive testing of all upstream command-line combinations.
+
+## How the two views are coded
+
+Each view has its own x264 encoder. Picture *n* of the dependent view is coded
+while the base view codes picture *n+1* (`mvc_step()` in `mvc/cli.c`). The
+reconstruction, the stream and the bits spent change hands only between these
+steps.
+
+With a combined peak, both views draw on one buffer (`mvc/shared_rc.h`). When a
+base picture starts, the dependent picture before it is still being coded, so
+its planned size is used; the real size is settled when both are done. The base
+view also keeps room for that picture turning out larger than planned. Where the
+peak is not reached, none of this affects a decision and the output is the same
+as with `--mvc-serial` or with fixed shares.
 
 ## Engineering and licensing
 

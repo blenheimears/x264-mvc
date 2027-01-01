@@ -103,10 +103,10 @@ void x264_sps_init( x264_sps_t *sps, int i_id, x264_param_t *param )
     int csp = param->i_csp & X264_CSP_MASK;
 
     sps->i_id = i_id;
-    /* x264-mvc: the subset SPS describes a *two-view* access unit.  Its
-     * VUI DPB/reorder limits count view components rather than AVC pictures.
-     * Do not change the per-view encoder's internal buffer sizing: only the
-     * serialized subset-SPS values must be doubled. */
+    /* x264-mvc: the dependent-view SPS is serialized as the subset SPS.  Its
+     * VUI carries the same timing and HRD fields as the base view, as the
+     * Blu-ray 3D format requires (BDA white paper 2.B, July 2011, Annex A.3.1).
+     * Internal DPB sizing stays per view. */
     sps->b_mvc_dependent = param->b_mvc_force_high && i_id != 0;
     sps->i_mb_width = ( param->i_width + 15 ) / 16;
     sps->i_mb_height= ( param->i_height + 15 ) / 16;
@@ -472,8 +472,8 @@ void x264_sps_write( bs_t *s, x264_sps_t *sps )
             bs_write_ue( s, sps->vui.i_max_bits_per_mb_denom );
             bs_write_ue( s, sps->vui.i_log2_max_mv_length_horizontal );
             bs_write_ue( s, sps->vui.i_log2_max_mv_length_vertical );
-            bs_write_ue( s, sps->vui.i_num_reorder_frames * (sps->b_mvc_dependent ? 2 : 1) );
-            bs_write_ue( s, sps->vui.i_max_dec_frame_buffering * (sps->b_mvc_dependent ? 2 : 1) );
+            bs_write_ue( s, sps->vui.i_num_reorder_frames );
+            bs_write_ue( s, sps->vui.i_max_dec_frame_buffering );
         }
     }
 

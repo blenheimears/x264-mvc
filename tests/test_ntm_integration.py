@@ -49,7 +49,13 @@ with tempfile.TemporaryDirectory(prefix='mvc-ntm-') as tmp:
         '--mvc-combined-vbv-maxrate','1200', '--mvc-combined-vbv-bufsize','1600',
         '-o',base,'--mvc-dependent',dep,d/'planar.i420')
     dn = nals(dep)
-    assert not any(t in (6,9) for t,_ in dn), 'Dependent view emitted redundant SEI/AUD'
+    assert not any(t == 9 for t,_ in dn), 'Dependent view emitted redundant AUD'
+    # Only messages in MVC scalable nesting (type 37), nothing copied from the base view.
+    assert all(b'\x06\x25' in n[:6] for t,n in dn if t == 6), 'Dependent view emitted redundant SEI'
+    plain = d/'plain.mvc'
+    run(*flags, '--input-csp','i420', '--mvc-no-bluray-compat','--mvc-no-empty-planes',
+        '-o',d/'plain.264','--mvc-dependent',plain,d/'planar.i420')
+    assert not any(t in (6,9) for t,_ in nals(plain)), 'Dependent view emitted redundant SEI/AUD'
     lines = trace.read_text().splitlines()
     assert lines[0] == 'pair,base_bytes,dependent_bytes,total_bytes,cpb_fill_kbit'
     assert len(lines) == frames + 1, 'Trace lost pair rows'

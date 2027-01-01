@@ -26,7 +26,7 @@ int main( void )
     x264_mvc_hrd_t hrd;
     int bad=1;
     if(write_stats(b,0) || write_stats(d,1)) goto done;
-    if(x264_mvc_joint_plan(&plan,b,d,1000,500,24.,3000,4000)) goto done;
+    if(x264_mvc_joint_plan(&plan,b,d,1000,500,24.,3000,4000,1)) goto done;
     if(plan.frames!=12 || plan.bitrate[0]<=plan.bitrate[1] || plan.bitrate[1]>500) goto done;
     int changed=0;
     for(int i=0;i<plan.frames;i++)

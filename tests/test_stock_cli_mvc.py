@@ -372,7 +372,7 @@ with tempfile.TemporaryDirectory(prefix='x264-mvc-cli-') as work:
                            '-o', str(pipe_base), '--mvc-dependent', str(pipe_dep), '-'],
                           input=payload, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=90)
     assert proc.returncode == 0, proc.stderr[-2000:]
-    assert b'native x264 per-view VBV coordinated by dynamic shared' in proc.stderr
+    assert b'peak 4000 kb/s, buffer 10000 kbit for both views together' in proc.stderr
     assert pipe_base.stat().st_size and pipe_dep.stat().st_size
     assert len(nal_units(pipe_dep.read_bytes())) >= 44
     decoder = os.environ.get('MVC_DECODER')

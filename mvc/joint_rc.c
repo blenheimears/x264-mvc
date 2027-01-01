@@ -118,7 +118,7 @@ int x264_mvc_predictive_limit( double *bits, double *headroom, int count,
  * can differ from this first-pass prediction, especially at scene cuts. */
 int x264_mvc_joint_plan( x264_mvc_joint_plan_t *plan, const char *bp, const char *dp,
                          int requested_base, int requested_dep, double fps,
-                         int peak_kbps, int buffer_kbit )
+                         int peak_kbps, int buffer_kbit, int cap_dependent )
 {
     costs_t c[2]={{0},{0}};
     int result=-1;
@@ -173,14 +173,14 @@ int x264_mvc_joint_plan( x264_mvc_joint_plan_t *plan, const char *bp, const char
         /* RD split responds to same-time cross-eye novelty, not only each
          * view's temporally varying source complexity. */
         double novelty=c[1].a[i].complexity/(c[0].a[i].complexity+c[1].a[i].complexity);
-        double dep_fraction=fmin(.49,fmax(.025,novelty));
+        double dep_fraction=fmin(cap_dependent ? .49 : .9,fmax(.025,novelty));
         target[1][i]=pair_budget*dep_fraction;
         target[0][i]=pair_budget-target[1][i];
         unscaled_dep+=target[1][i];
     }
     /* Respect the user's dependent target as an upper limit; all other
      * bits remain available to improve the independent AVC base view. */
-    if(unscaled_dep>dep_budget)
+    if(cap_dependent && unscaled_dep>dep_budget)
     {
         double scale=dep_budget/unscaled_dep;
         for(int i=0;i<n;i++)

@@ -32,7 +32,7 @@
 #include "common/common.h"
 #include "ratecontrol.h"
 #include "me.h"
-#include "../mvc/shared_vbv.h"
+#include "../mvc/shared_rc.h"
 
 typedef struct
 {
@@ -98,10 +98,6 @@ struct x264_ratecontrol_t
     int64_t buffer_fill_final;
     int64_t buffer_fill_final_min;
     double buffer_fill;         /* planned buffer, if all in-progress frames hit their bit budget */
-    int64_t mvc_shared_order;   /* frame-thread-local shared VBV reservation */
-    int mvc_shared_pending;
-    int mvc_shared_failed;
-    double mvc_shared_allowance;
     double buffer_rate;         /* # of bits added to buffer_fill after each frame */
     double vbv_max_rate;        /* # of bits added to buffer_fill per second */
     predictor_t *pred;          /* predict frame size from satd */
@@ -189,6 +185,14 @@ static int init_pass2(x264_t *);
 static float rate_estimate_qscale( x264_t *h );
 static int update_vbv( x264_t *h, int bits );
 static void update_vbv_plan( x264_t *h, int overhead );
+static void mvc_shared_limits( x264_t *h );
+/* MVC: bits the writer adds to the current picture pair, all in the dependent view. */
+static inline int mvc_extra_bits( x264_t *h )
+{
+    if( !h->param.mvc_key_bits ) return 0;
+    /* GOPs are closed, so the keyframe has the same number in coding and display order. */
+    return (h->i_frame - h->frames.i_last_keyframe) % h->param.mvc_key_interval ? 0 : h->param.mvc_key_bits;
+}
 static float predict_size( predictor_t *p, float q, float var );
 static void update_predictor( predictor_t *p, float q, float var, float bits );
 
@@ -718,6 +722,11 @@ void x264_ratecontrol_init_reconfigurable( x264_t *h, int b_init )
         rc->buffer_rate = vbv_max_bitrate / rc->fps;
         rc->vbv_max_rate = vbv_max_bitrate;
         rc->buffer_size = vbv_buffer_size;
+        if( h->param.mvc_shared_rc && h->param.mvc_shared_rc->s.vbv )
+        {
+            h->param.mvc_shared_rc->view[h->param.mvc_view_index] = h->param.mvc_shared_rc->s;
+            mvc_shared_limits( h );
+        }
         rc->single_frame_vbv = rc->buffer_rate * 1.1 > rc->buffer_size;
         if( rc->b_abr && h->param.rc.i_rc_method == X264_RC_ABR )
             rc->cbr_decay = 1.0 - rc->buffer_rate / rc->buffer_size
@@ -737,11 +746,13 @@ void x264_ratecontrol_init_reconfigurable( x264_t *h, int b_init )
                 h->param.rc.f_vbv_buffer_init = x264_clip3f( h->param.rc.f_vbv_buffer_init / h->param.rc.i_vbv_buffer_size, 0, 1 );
             h->param.rc.f_vbv_buffer_init = x264_clip3f( X264_MAX( h->param.rc.f_vbv_buffer_init, rc->buffer_rate / rc->buffer_size ), 0, 1);
             rc->buffer_fill_final =
-            rc->buffer_fill_final_min = rc->buffer_size * h->param.rc.f_vbv_buffer_init * h->sps->vui.i_time_scale;
+            rc->buffer_fill_final_min = (double)vbv_buffer_size * h->param.rc.f_vbv_buffer_init * h->sps->vui.i_time_scale;
             rc->b_vbv = 1;
             rc->b_vbv_min_rate = !rc->b_2pass
                           && h->param.rc.i_rc_method == X264_RC_ABR
-                          && h->param.rc.i_vbv_max_bitrate <= h->param.rc.i_bitrate;
+                          && (h->param.mvc_shared_rc && h->param.mvc_shared_rc->s.vbv && h->param.mvc_shared_rc->s.abr ?
+                              h->param.mvc_shared_rc->s.rate <= h->param.mvc_shared_rc->s.abr_rate[0] + h->param.mvc_shared_rc->s.abr_rate[1] :
+                              h->param.rc.i_vbv_max_bitrate <= h->param.rc.i_bitrate);
         }
     }
 }
@@ -820,6 +831,11 @@ int x264_ratecontrol_new( x264_t *h )
         /* estimated ratio that produces a reasonable QP for the first I-frame */
         rc->cplxr_sum = .01 * pow( 7.0e5, rc->qcompress ) * pow( h->mb.i_mb_count, 0.5 );
         rc->wanted_bits_window = 1.0 * rc->bitrate / rc->fps;
+        if( h->param.mvc_shared_rc )
+        {
+            h->param.mvc_shared_rc->s.abr_cplx[h->param.mvc_view_index] = rc->cplxr_sum;
+            h->param.mvc_shared_rc->s.abr_wanted[h->param.mvc_view_index] = rc->wanted_bits_window;
+        }
         rc->last_non_b_pict_type = SLICE_TYPE_I;
     }
 
@@ -1452,6 +1468,9 @@ void x264_ratecontrol_start( x264_t *h, int i_force_qp, int overhead )
     ratecontrol_entry_t *rce = NULL;
     x264_zone_t *zone = get_zone( h, h->fenc->i_frame );
     float q;
+    x264_mvc_shared_state_t *shared = h->param.mvc_shared_rc ? x264_mvc_shared_begin( h->param.mvc_shared_rc, h->param.mvc_view_index ) : NULL;
+    if( shared )
+        shared->extra = mvc_extra_bits( h );
 
     x264_emms();
 
@@ -1475,6 +1494,18 @@ void x264_ratecontrol_start( x264_t *h, int i_force_qp, int overhead )
         memset( h->fdec->f_row_qp, 0, h->mb.i_mb_height * sizeof(float) );
         memset( h->fdec->f_row_qscale, 0, h->mb.i_mb_height * sizeof(float) );
         rc->row_pred = rc->row_preds[h->sh.i_type];
+        if( shared && shared->vbv )
+        {
+            /* Only I and P pictures carry a plan of the coming second. */
+            if( h->sh.i_type != SLICE_TYPE_B && !rc->b_2pass )
+            {
+                double ahead = 0;
+                for( int j = 0; j < X264_LOOKAHEAD_MAX && j < rc->fps && h->fenc->i_planned_type[j] != X264_TYPE_AUTO; j++ )
+                    ahead += h->fenc->i_planned_satd[j];
+                shared->ahead[h->param.mvc_view_index] = ahead;
+            }
+            mvc_shared_limits( h );
+        }
         rc->buffer_rate = h->fenc->i_cpb_duration * rc->vbv_max_rate * h->sps->vui.i_num_units_in_tick / h->sps->vui.i_time_scale;
         update_vbv_plan( h, overhead );
 
@@ -1538,56 +1569,6 @@ void x264_ratecontrol_start( x264_t *h, int i_force_qp, int overhead )
     if( i_force_qp != X264_QP_AUTO )
         q = i_force_qp - 1;
 
-    /* MVC: share actual buffer credit across views, not two permanently
-     * partitioned CPBs. The normal x264 frame-size estimator, lookahead,
-     * row-level VBV and QP bounds remain authoritative. Reserve credits
-     * before a frame thread begins macroblock processing; unused credits are
-     * returned at ratecontrol_end, where actual sizes are known. */
-    rc->mvc_shared_pending = rc->mvc_shared_failed = 0;
-    if( h->param.mvc_shared_vbv && rc->b_vbv )
-    {
-        double estimate = X264_MAX( rc->frame_size_planned, 2048. );
-        double allowance = 0;
-        int64_t order = h->i_frame;
-        if( x264_mvc_shared_vbv_reserve( h->param.mvc_shared_vbv, order,
-                h->param.mvc_view_index, estimate, &allowance ) )
-        {
-            rc->mvc_shared_failed = 1;
-            x264_log( h, X264_LOG_ERROR, "MVC shared VBV could not reserve frame %"PRId64"\n", order );
-        }
-        else
-        {
-            rc->mvc_shared_order = order;
-            rc->mvc_shared_pending = 1;
-            rc->mvc_shared_allowance = allowance;
-            /* The aggregate reservation used to affect only the initial QP.
-             * A mispredicted or complex row could therefore spend more bits
-             * than the two-eye CPB permits, and the ledger would reject the
-             * pair after it was too late to change the picture.  Bound the
-             * native row VBV ceiling as well.  Do NOT replace the native
-             * per-eye CPB fill: that created false QP=51 B-frame emergencies
-             * in earlier experimental builds. */
-            rc->frame_size_maximum = X264_MIN( rc->frame_size_maximum, allowance );
-            if( rc->frame_size_planned > allowance )
-            {
-                rc->frame_size_planned = allowance;
-                rc->frame_size_estimated = X264_MIN( rc->frame_size_estimated, allowance );
-            }
-            if( estimate > allowance )
-            {
-                /* Equivalent to x264's normal VBV Qscale adaptation:
-                 * raise QP to make the first-pass predicted frame fit. */
-                q += 6.0 * log2( estimate / allowance );
-            }
-            /* A shared reserve is an estimate, NOT the per-view CPB state.
-             * Previously replacing buffer_fill with a tiny speculative
-             * grant caused native row VBV to force B-pictures to QP 51
-             * even when both physical buffers had ample free space.
-             * The independent row-size ceiling above is applied without
-             * changing native CPB accounting. The ledger still checks
-             * actual completed stereo-pair sizes at ratecontrol_end. */
-        }
-    }
     q = x264_clip3f( q, h->param.rc.i_qp_min, h->param.rc.i_qp_max );
 
     rc->qpa_rc = rc->qpa_rc_prev =
@@ -1602,6 +1583,14 @@ void x264_ratecontrol_start( x264_t *h, int i_force_qp, int overhead )
 
     if( h->sh.i_type != SLICE_TYPE_B )
         rc->last_non_b_pict_type = h->sh.i_type;
+
+    if( shared && h->param.mvc_view_index )
+    {
+        /* The base view of the next picture is waiting for this. */
+        x264_mvc_shared_pic_t plan = { 1, rc->frame_size_planned + overhead, qp2qscale( rc->qpm ), rc->last_satd, shared->ahead[1],
+                                       shared->vbv ? x264_mvc_shared_available( shared, 1 ) : 0, shared->abr_cplx[1], shared->abr_wanted[1], shared->extra };
+        x264_mvc_shared_publish( h->param.mvc_shared_rc, &plan );
+    }
 }
 
 static float predict_row_size( x264_t *h, int y, float qscale )
@@ -2062,26 +2051,14 @@ int x264_ratecontrol_end( x264_t *h, int bits, int *filler )
                                               h->fenc->hrd_timing.cpb_removal_time;
     }
 
-    if( rc->mvc_shared_failed )
-        return -1;
-    if( rc->mvc_shared_pending &&
-        x264_mvc_shared_vbv_settle( h->param.mvc_shared_vbv, rc->mvc_shared_order,
-            h->param.mvc_view_index, (double)bits + (double)(*filler) * 8. ) )
+    if( h->param.mvc_shared_rc )
     {
-        x264_mvc_vbv_failure_t detail = {0};
-        if( !x264_mvc_shared_vbv_failure( h->param.mvc_shared_vbv, &detail ) )
-            x264_log( h, X264_LOG_ERROR,
-                      "MVC combined VBV pair %"PRId64" failed (%s): before=%.0f refill=%.0f "
-                      "base=%.0f dependent=%.0f capacity=%.0f (all in bits)\n",
-                      detail.order, detail.reason, detail.before, detail.refill,
-                      detail.actual[0], detail.actual[1], detail.capacity );
-        else
-            x264_log( h, X264_LOG_ERROR,
-                      "MVC combined VBV pair %"PRId64" failed (ledger state unavailable)\n",
-                      rc->mvc_shared_order );
-        return -1;
+        x264_mvc_shared_rc_t *shared = h->param.mvc_shared_rc;
+        int v = h->param.mvc_view_index;
+        x264_mvc_shared_pic_t done = { 1, bits + *filler * 8., qp2qscale( h->fdec->f_qp_avg_aq ), rc->last_satd, shared->view[v].ahead[v], 0,
+                                       rc->b_abr ? rc->cplxr_sum : shared->s.abr_cplx[v], rc->b_abr ? rc->wanted_bits_window : shared->s.abr_wanted[v], shared->view[v].extra };
+        shared->done[v] = done;
     }
-    rc->mvc_shared_pending = 0;
     return 0;
 fail:
     x264_log( h, X264_LOG_ERROR, "ratecontrol_end: stats file could not be written to\n" );
@@ -2243,6 +2220,8 @@ static int update_vbv( x264_t *h, int bits )
     if( !rcc->b_vbv )
         return filler;
 
+    if( h->param.mvc_view_index )
+        bits += mvc_extra_bits( h );
     uint64_t buffer_diff = (uint64_t)bits * h->sps->vui.i_time_scale;
     rct->buffer_fill_final -= buffer_diff;
     rct->buffer_fill_final_min -= buffer_diff;
@@ -2329,11 +2308,27 @@ static void update_vbv_plan( x264_t *h, int overhead )
             rcc->buffer_fill = X264_MIN( rcc->buffer_fill, rcc->buffer_size );
         }
     }
+    if( h->param.mvc_view_index )
+        rcc->buffer_fill -= mvc_extra_bits( h );
+    if( h->param.mvc_shared_rc && h->param.mvc_shared_rc->s.vbv )
+        rcc->buffer_fill = X264_MIN( rcc->buffer_fill, x264_mvc_shared_available( &h->param.mvc_shared_rc->view[h->param.mvc_view_index], h->param.mvc_view_index ) );
     rcc->buffer_fill = X264_MIN( rcc->buffer_fill, rcc->buffer_size );
     rcc->buffer_fill -= overhead;
 }
 
 // clip qscale to between lmin and lmax
+/* MVC: this view's current part of the buffer and rate both views share,
+ * but never more than the view's own limits. */
+static void mvc_shared_limits( x264_t *h )
+{
+    x264_ratecontrol_t *rc = h->rc;
+    const x264_mvc_shared_state_t *s = &h->param.mvc_shared_rc->view[h->param.mvc_view_index];
+    double part = x264_mvc_shared_weight( s, h->param.mvc_view_index );
+    rc->vbv_max_rate = X264_MIN( (double)h->sps->vui.hrd.i_bit_rate_unscaled, s->rate * part );
+    rc->buffer_size = X264_MIN( (double)h->sps->vui.hrd.i_cpb_size_unscaled, s->size * part );
+    rc->buffer_rate = rc->vbv_max_rate / rc->fps;
+}
+
 static double clip_qscale( x264_t *h, int pict_type, double q )
 {
     x264_ratecontrol_t *rcc = h->rc;
@@ -2679,7 +2674,12 @@ static float rate_estimate_qscale( x264_t *h )
             }
             else
             {
-                q = get_qscale( h, &rce, rcc->wanted_bits_window / rcc->cplxr_sum, h->fenc->i_frame );
+                /* MVC: one average for both views, hence one rate factor and equal quality. */
+                const x264_mvc_shared_state_t *shared = h->param.mvc_shared_rc && h->param.mvc_shared_rc->s.abr ? &h->param.mvc_shared_rc->view[h->param.mvc_view_index] : NULL;
+                int other = !h->param.mvc_view_index;
+                double rate_factor = shared ? (rcc->wanted_bits_window + shared->abr_wanted[other]) / (rcc->cplxr_sum + shared->abr_cplx[other])
+                                            : rcc->wanted_bits_window / rcc->cplxr_sum;
+                q = get_qscale( h, &rce, rate_factor, h->fenc->i_frame );
 
                 /* ABR code can potentially be counterproductive in CBR, so just don't bother.
                  * Don't run it if the frame complexity is zero either. */
@@ -2691,6 +2691,13 @@ static float rate_estimate_qscale( x264_t *h )
                     if( h->param.b_vfr_input && i_frame_done > 0 )
                         time_done = ((double)(h->fenc->i_reordered_pts - h->i_reordered_pts_delay)) * h->param.i_timebase_num / h->param.i_timebase_den;
                     wanted_bits = time_done * rcc->bitrate;
+                    if( shared )
+                    {
+                        /* The base view is one picture ahead when the dependent view is coded. */
+                        wanted_bits += (time_done + (other ? 0 : 1 / rcc->fps)) * shared->abr_rate[other];
+                        predicted_bits += shared->abr_bits[other];
+                        abr_buffer *= 1 + shared->abr_rate[other] / rcc->bitrate;
+                    }
                     if( wanted_bits > 0 )
                     {
                         abr_buffer *= X264_MAX( 1, sqrt( time_done ) );
