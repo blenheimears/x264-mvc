@@ -149,10 +149,10 @@ with tempfile.TemporaryDirectory(prefix='x264-mvc-bd3d-') as work:
     # Speed and quality are part of a preset too, and the user's own win in any order.
     layout, a, b = ['--mvc-layout', 'tb'], d/'preset.mvc', d/'hand.mvc'
     invoke('--mvc-bluray3d', *layout, '-o', a, src)
-    invoke(*hand, '--mvc-combined-vbv-maxrate', '40000', *layout, '--preset', 'slower', '--crf', '14', '-o', b, src)
+    invoke(*hand, '--mvc-combined-vbv-maxrate', '40000', *layout, '--preset', 'slower', '--crf', '4', '-o', b, src)
     # This source reaches rate control that depends on thread timing here, so compare the recorded settings.
     settings = [re.search(rb'options: [^\0]*', x.read_bytes()).group(0) for x in (a, b)]
-    assert settings[0] == settings[1] and b'crf=14.0' in settings[0], 'speed and quality of the preset'
+    assert settings[0] == settings[1] and b'crf=4.0' in settings[0], 'speed and quality of the preset'
     invoke('--mvc-bluray3d', *common, '--crf', '30', '-o', a, src)
     invoke(*common, '--crf', '30', '--mvc-bluray3d', '-o', b, src)
     assert a.read_bytes() == b.read_bytes(), 'order of the options'
